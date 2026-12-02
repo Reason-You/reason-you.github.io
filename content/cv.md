@@ -16,7 +16,7 @@
 
 ### ChoiceVerse: Visual Analytics of Competitive College Choice Behavior via Multi-Agent What-If Simulation
 
-*FDU-VIS Lab, Fudan University, 2025.09 - Present*
+*FDU-VIS Lab, Fudan University, 2025.09 - 2026.09*
 
 - Built a multi-agent what-if visual analytics system for exploring how public signals reshape collective competition in centralized college admissions (*Gaokao*).
 - Conducted empirical analysis of survey data from 300+ recent college entrants to characterize heterogeneous college-choice behavior and decision factors.
@@ -33,6 +33,7 @@
 - Designed simulation mechanisms for event-driven agent activation and network-based information propagation, supporting asynchronous responses to evolving real-world information.
 - Contributed to role-conditioned cognitive modeling and event-aware memory mechanisms for heterogeneous and temporally coherent agent behavior, with ongoing extension to additional social media platforms.
 - Led the design of experimental protocols for systematic evaluation under controlled simulation scenarios.
+- Extended the Weibo multi-agent simulation framework to Douyin, adding a separate expression layer for platform-specific language, evaluation against real event data, and interactive visual analysis.
 
 ### Human-in-the-Loop Segmentation and SAM-Based Bronchial Annotation System
 
