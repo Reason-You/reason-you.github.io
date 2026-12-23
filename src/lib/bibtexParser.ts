@@ -46,7 +46,9 @@ export function parseBibTeX(bibtexContent: string): Publication[] {
     const authors = parseAuthors(tags.author || '', authorName);
 
     // Parse year and month
-    const year = parseInt(tags.year) || new Date().getFullYear();
+    const underReview = /under review/i.test(tags.note || '');
+    const parsedYear = tags.year ? parseInt(tags.year, 10) : undefined;
+    const year = underReview ? undefined : (parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined);
     const monthStr = tags.month?.toLowerCase() || '';
     const month = monthMapping[monthStr] || (parseInt(monthStr) || undefined);
 
@@ -70,7 +72,7 @@ export function parseBibTeX(bibtexContent: string): Publication[] {
       year,
       month: monthMapping[tags.month?.toLowerCase()] ? String(month) : tags.month,
       type,
-      status: 'published',
+      status: underReview ? 'under-review' : 'published',
       tags: keywords,
       keywords,
       researchArea: detectResearchArea(tags.title, keywords),
@@ -103,6 +105,8 @@ export function parseBibTeX(bibtexContent: string): Publication[] {
     return publication;
   }).sort((a: Publication, b: Publication) => {
     // Sort by year (descending), then by month if available
+    if (a.year === undefined) return b.year === undefined ? 0 : -1;
+    if (b.year === undefined) return 1;
     if (b.year !== a.year) return b.year - a.year;
 
     // For month comparison, treat missing months as January (1) to ensure they appear last within the year

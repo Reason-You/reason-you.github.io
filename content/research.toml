@@ -1,5 +1,5 @@
 type = "research"
 title = "Research"
-description = "Research papers, challenge reports, and patents."
+description = "Research papers and challenge reports."
 source = "research.bib"
 show_bibtex = false

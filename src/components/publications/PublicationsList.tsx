@@ -33,7 +33,7 @@ export default function PublicationsList({ config, publications, embedded = fals
 
     // Extract unique years and types for filters
     const years = useMemo(() => {
-        const uniqueYears = Array.from(new Set(publications.map(p => p.year)));
+        const uniqueYears = Array.from(new Set(publications.map(p => p.year).filter(year => year !== undefined)));
         return uniqueYears.sort((a, b) => b - a);
     }, [publications]);
 

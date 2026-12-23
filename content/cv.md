@@ -1,6 +1,6 @@
 ## Contact
 
-- Email: [youli@alu.fudan.edu.cn](mailto:youli@alu.fudan.edu.cn), [youli26@m.fudan.edu.cn](mailto:youli26@m.fudan.edu.cn)
+- Email: [youli26@m.fudan.edu.cn](mailto:youli26@m.fudan.edu.cn), [youli@alu.fudan.edu.cn](mailto:youli@alu.fudan.edu.cn)
 
 ## Education
 
@@ -23,17 +23,16 @@
 - Designed a two-tier agent framework combining rule-based agents with LLM-driven agents to simulate heterogeneous decision-making under finite-capacity constraints.
 - Developed three coordinated visual analytics views spanning competitive positioning, group-level reallocation, and stage-aligned individual reasoning comparison.
 - Validated agent choice behavior with survey data; evaluated the system with expert interviews and user studies.
-- **Outputs:** First-author TVCG manuscript under review; co-authored [HERA 2026 Young Scholars and Doctoral Students Forum](https://hera2026.org/program/program#:~:text=Visual%20Analytics%20of,Siming%20%28Fudan%20University%29) abstract accepted for oral presentation (led the empirical analysis).
+- **Outputs:** First-author TVCG manuscript under review; co-authored [HERA 2026 Young Scholars and Doctoral Students Forum](https://hera2026.org/program/program#:~:text=Visual%20Analytics%20of,Siming%20%28Fudan%20University%29) abstract accepted for oral presentation (co-first author; led the empirical analysis).
 
-### Large-Scale Social Simulation with LLM Agents
+### Large-Scale Social Media Simulation with LLM Agents
 
-*Industry Collaboration Research Project, Fudan University, 2025.09 - Present*
+*2025.09 - Present*
 
-- Conducted research on large-scale social media simulation with approximately 5,000 LLM agents mapped one-to-one to real users, modeling information diffusion and collective behavior over social interaction networks.
-- Designed simulation mechanisms for event-driven agent activation and network-based information propagation, supporting asynchronous responses to evolving real-world information.
-- Contributed to role-conditioned cognitive modeling and event-aware memory mechanisms for heterogeneous and temporally coherent agent behavior, with ongoing extension to additional social media platforms.
-- Led the design of experimental protocols for systematic evaluation under controlled simulation scenarios.
-- Extended the Weibo multi-agent simulation framework to Douyin, adding a separate expression layer for platform-specific language, evaluation against real event data, and interactive visual analysis.
+- Constructed heterogeneous agents from 5,000 real Weibo accounts, integrating user profiles, behavioral histories, and social ties to simulate information diffusion and collective behavior.
+- Developed an external event extraction method for Weibo and Xiaohongshu, combining temporal engagement patterns with LLM-based semantic analysis to construct event sequences traceable to source posts.
+- Led the design of controlled experiments comparing no-event, single-event injection, and full event replay conditions to examine how external information shapes collective behavior and diffusion dynamics.
+- Extended the simulation framework to Douyin by decoupling agent decision-making from language generation, conducting ablation studies and realism evaluations with a pool of 10,000 agents.
 
 ### Human-in-the-Loop Segmentation and SAM-Based Bronchial Annotation System
 
@@ -41,7 +40,7 @@
 
 - Improved SAM variants for fine-grained bronchial segmentation with interactive sparse-click workflow.
 - Implemented preoperative annotation and intraoperative monocular depth estimation subsystems.
-- Delivered one patent; supported deployment in bronchoscopic surgical robotics.
+- Supported deployment in bronchoscopic surgical robotics.
 
 ## Work & Internship Experience
 
@@ -50,7 +49,7 @@
 *FDU-VIS Lab, School of Data Science, Fudan University, 2025.09 - 2026.08*
 
 - Led the ChoiceVerse project on multi-agent what-if simulation and visual analytics for competitive reasoning in centralized allocation settings.
-- Conducted research on large-scale LLM-based social simulation in an industry collaboration project.
+- Conducted research on large-scale social simulation with LLM agents.
 - Facilitated interdisciplinary collaboration between the School of Data Science and the Institute of Higher Education at Fudan University.
 
 ### Algorithm Intern
@@ -64,6 +63,7 @@
 
 - **Teaching Assistant**, STAT50027: Data Visualization: Applications and Implementation (Graduate Course), Fudan University, 2026
 - **Organizing Team Member**, [UbiComp/ISWC 2026 Workshop: *Visual Storytelling in Everyday Ubiquity: Human-AI Co-Creation, Wearable Media, and Plural Futures*](https://www.ubicomp.org/ubicomp-iswc-2026/workshops-and-tutorials-2026/), 2026
+- **Reviewer**, IEEE Pacific Visualization Conference (PacificVis), Conference Paper Track, 2027
 - **Reviewer**, International Conference on Computer-Aided Design and Computer Graphics (CAD/Graphics), 2026
 - **Reviewer**, IEEE International Conference on Multimedia and Expo (ICME), 2025
 

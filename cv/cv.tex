@@ -131,14 +131,19 @@
 % and an individual long entry when necessary, flow naturally across pages.
 \newlength{\pubindent}
 \setlength{\pubindent}{9.2mm}
-\newcommand{\publication}[2]{%
+\makeatletter
+\newcommand{\publication}[3][]{%
   \par\vspace{1.15pt}%
   {\fontsize{10.0pt}{12.6pt}\selectfont
    \hangindent=\pubindent
    \hangafter=1
    \noindent
-   \makebox[\pubindent][l]{\makebox[6.5mm][r]{{\smallfont\color{CVGray}[#1]}}\hspace{2.7mm}}#2\par}%
+   \if\relax\detokenize{#1}\relax\else
+     \phantomsection\def\@currentlabel{#2}\label{#1}%
+   \fi
+   \makebox[\pubindent][l]{\makebox[6.5mm][r]{{\smallfont\color{CVGray}[#2]}}\hspace{2.7mm}}#3\par}%
 }
+\makeatother
 
 \newcommand{\skillline}[2]{%
   \textbf{#1}\hspace{0.5em}#2\par\vspace{2.35pt}%
@@ -162,7 +167,7 @@
 \vspace{6pt}
 {\fontsize{10.15pt}{11.7pt}\selectfont Ph.D. Student, FDU-VIS Lab, School of Data Science, Fudan University}\par
 \vspace{3pt}
-{\fontsize{9.25pt}{10.9pt}\selectfont \href{mailto:youli@alu.fudan.edu.cn}{youli@alu.fudan.edu.cn} \hspace{1em}\href{mailto:youli26@m.fudan.edu.cn}{youli26@m.fudan.edu.cn} \hspace{1em}\href{https://reason-you.github.io}{reason-you.github.io}\hfill{\fontsize{8pt}{9pt}\selectfont\color{CVGray}Last updated: December 2026}}\par
+{\fontsize{9.25pt}{10.9pt}\selectfont \href{mailto:youli26@m.fudan.edu.cn}{youli26@m.fudan.edu.cn} \hspace{1em}\href{mailto:youli@alu.fudan.edu.cn}{youli@alu.fudan.edu.cn} \hspace{1em}\href{https://reason-you.github.io}{reason-you.github.io}\hfill{\fontsize{8pt}{9pt}\selectfont\color{CVGray}Last updated: December 2026}}\par
 \vspace{-0.8pt}
 
 \cvsectionfirst{Education}
@@ -177,29 +182,28 @@
 \cvsection{Selected Research Projects}
 \projectentry{ChoiceVerse: Visual Analytics of Competitive College Choice Behavior via Multi-Agent What-If Simulation}{2025.09\,--\,2026.09}
 \begin{cvitems}
-  \item Built a multi-agent what-if visual analytics system for exploring how public signals reshape collective competition in centralized college admissions (Gaokao).
-  \item Conducted empirical analysis of survey data from 300+ recent college entrants to characterize heterogeneous college-choice behavior and decision factors.
+  \item Built a multi-agent what-if visual analytics system for exploring how public signals reshape collective competition in centralized college admissions (Gaokao)~[\ref{pub:choiceverse}].
+  \item Conducted empirical analysis of survey data from 300+ recent college entrants to characterize heterogeneous college-choice behavior and decision factors~[\ref{pub:hera}].
   \item Designed a two-tier agent framework combining rule-based agents with LLM-driven agents to simulate heterogeneous decision-making under finite-capacity constraints.
   \item Developed three coordinated visual analytics views spanning competitive positioning, group-level reallocation, and stage-aligned individual reasoning comparison.
   \item Validated agent choice behavior with survey data; evaluated the system with expert interviews and user studies.
 \end{cvitems}
 \vspace{3.4pt}
-\projectentry{Large-Scale Social Simulation with LLM Agents}{2025.09\,--\,Present}
+\projectentry{Large-Scale Social Media Simulation with LLM Agents}{2025.09\,--\,Present}
 \begin{cvitems}
-  \item Conducted research on large-scale social media simulation with approximately 5,000 LLM agents mapped one-to-one to real users, modeling information diffusion and collective behavior over social interaction networks.
-  \item Designed simulation mechanisms for event-driven agent activation and network-based information propagation, supporting asynchronous responses to evolving real-world information.
-  \item Contributed to role-conditioned cognitive modeling and event-aware memory mechanisms for heterogeneous and temporally coherent agent behavior, with ongoing extension to additional social media platforms.
-  \item Led the design of experimental protocols for systematic evaluation under controlled simulation scenarios.
-  \item Extended the Weibo multi-agent simulation framework to Douyin, adding a separate expression layer for platform-specific language, evaluation against real event data, and interactive visual analysis.
+  \item Constructed heterogeneous agents from 5,000 real Weibo accounts, integrating user profiles, behavioral histories, and social ties to simulate information diffusion and collective behavior.
+  \item Developed an external event extraction method for Weibo and Xiaohongshu, combining temporal engagement patterns with LLM-based semantic analysis to construct event sequences traceable to source posts.
+  \item Led the design of controlled experiments comparing no-event, single-event injection, and full event replay conditions to examine how external information shapes collective behavior and diffusion dynamics.
+  \item Extended the simulation framework to Douyin by decoupling agent decision-making from language generation, conducting ablation studies and realism evaluations with a pool of 10,000 agents.
 \end{cvitems}
 
 \cvsectionnote{Publications \& Research Outputs}{\textsuperscript{\dag} Equal contribution.}
-\publication{1}{\textbf{Y. Li}, Y. Guo, Y. Qin, Y. Yang, P. Zhang, and S. Chen. ChoiceVerse: Visual Analytics of Competitive College Choice Behavior via Multi-Agent What-If Simulation. \textit{IEEE Transactions on Visualization and Computer Graphics}, 2026. Under review.}
+\publication[pub:choiceverse]{1}{\textbf{Y. Li}, Y. Guo, Y. Qin, Y. Yang, P. Zhang, and S. Chen. ChoiceVerse: Visual Analytics of Competitive College Choice Behavior via Multi-Agent What-If Simulation. \textit{IEEE Transactions on Visualization and Computer Graphics}. Under review.}
 \publication{2}{\textbf{Y. Li}, T. Wu, X. Xie, and S. Chen. TimeAperture: Density-Aware Visual Analytics for Comprehensive Characterization of Agentic Control Breakdown. \textit{IEEE VAST Challenge, Mini-Challenge 1}, 2026. Challenge report.}
-\publication{3}{Y. Qin\textsuperscript{\dag}, \textbf{Y. Li}\textsuperscript{\dag}, Y. Guo, and S. Chen. Visual Analytics of Educational Matching Market Behavior via LLM-Based Multi-Agent System Simulation: Evidence from Gaokao Admissions Decision Surveys. Non-archival oral presentation, \textit{HERA 2026 Young Scholars and Doctoral Students Forum}, 2026.}
-\publication{4}{J. Yu, J. Ren, Y. Chang, Q. Yu, X. Tong, B. Wang, Y. Song, \textbf{Y. Li}, X. Mai, and W. Zhang. Noise Fusion-based Distillation Learning for Anomaly Detection in Complex Industrial Environments. In \textit{Proc. IEEE/RSJ IROS}, 2025.}
-\publication{5}{Q. Wang, S. Gao, J. Hu, J. Yu, X. Tong, \textbf{Y. Li}, and W. Zhang. HSS-IAD: A Heterogeneous Same-Sort Industrial Anomaly Detection Dataset. In \textit{Proc. IEEE ICME}, 2025.}
-\publication{6}{A Two-Stage Active Learning Method for Fine-Grained Bronchial Airway Segmentation. \textit{Patent}, 2025. Fifth inventor.}
+\publication[pub:ubicomp]{3}{M. Guo, Z. Gao, S. Zhao, \textbf{Y. Li}, K. Zhang, K. J. Lam, Y. Chen, and Z. Gao. Visual Storytelling in Everyday Ubiquity: Human-AI Co-Creation, Wearable Media, and Plural Futures. In \textit{ACM UbiComp '26 Companion}, pp. 1557--1561, 2026. Workshop description paper.}
+\publication[pub:hera]{4}{Y. Qin\textsuperscript{\dag}, \textbf{Y. Li}\textsuperscript{\dag}, Y. Guo, and S. Chen. Visual Analytics of Educational Matching Market Behavior via LLM-Based Multi-Agent System Simulation: Evidence from Gaokao Admissions Decision Surveys. Non-archival oral presentation, \textit{HERA 2026 Young Scholars and Doctoral Students Forum}, 2026.}
+\publication{5}{J. Yu, J. Ren, Y. Chang, Q. Yu, X. Tong, B. Wang, Y. Song, \textbf{Y. Li}, X. Mai, and W. Zhang. Noise Fusion-based Distillation Learning for Anomaly Detection in Complex Industrial Environments. In \textit{Proc. IEEE/RSJ IROS}, 2025.}
+\publication{6}{Q. Wang, S. Gao, J. Hu, J. Yu, X. Tong, \textbf{Y. Li}, and W. Zhang. HSS-IAD: A Heterogeneous Same-Sort Industrial Anomaly Detection Dataset. In \textit{Proc. IEEE ICME}, 2025.}
 \publication{7}{M. Ye, Y. Huangfu, \textbf{Y. Li}, and Z. Yu. SSP-RACL: Classification of Noisy Fundus Images with Self-Supervised Pretraining and Robust Adaptive Credal Loss. In \textit{Proc. IEEE BioCAS}, 2024.}
 
 % Start the experience section on a new page.
@@ -207,7 +211,7 @@
 \cvsection{Research \& Professional Experience}
 \expentry{Research Assistant}{2025.09\,--\,2026.08}{FDU-VIS Lab, Fudan University}
 \begin{cvitemsaftertwo}
-  \item Led the ChoiceVerse project and conducted research on large-scale LLM-based social simulation in an industry collaboration project.
+  \item Led the ChoiceVerse project and conducted research on large-scale social simulation with LLM agents.
   \item Facilitated interdisciplinary collaboration between the School of Data Science and the Institute of Higher Education at Fudan University.
 \end{cvitemsaftertwo}
 \vspace{3.0pt}
@@ -220,7 +224,8 @@
 \cvsection{Academic Service}
 \begin{cvitems}
   \item Teaching Assistant, STAT50027: Data Visualization: Applications and Implementation (Graduate Course), Fudan University, 2026.
-  \item Organizing Team Member, UbiComp/ISWC 2026 Workshop: \textit{Visual Storytelling in Everyday Ubiquity: Human-AI Co-Creation, Wearable Media, and Plural Futures}, 2026.
+  \item Organizing Team Member, UbiComp/ISWC 2026 Workshop: \textit{Visual Storytelling in Everyday Ubiquity: Human-AI Co-Creation, Wearable Media, and Plural Futures}~[\ref{pub:ubicomp}], 2026.
+  \item Reviewer, IEEE Pacific Visualization Conference (PacificVis), Conference Paper Track, 2027.
   \item Reviewer, International Conference on Computer-Aided Design and Computer Graphics (CAD/Graphics), 2026.
   \item Reviewer, IEEE International Conference on Multimedia and Expo (ICME), 2025.
 \end{cvitems}
