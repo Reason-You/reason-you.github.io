@@ -90,7 +90,8 @@ async page => {
    await p.setViewportSize({width:width===390?375:1200,height:800});await p.waitForTimeout(400);await p.evaluate(()=>{window.__beforeConstellation=window.__sky});await inspect(['Ori']);
    await p.locator('.sky-direction-trigger').click();await p.waitForTimeout(400);await p.evaluate(()=>{window.__beforeConstellation=window.__sky});state=await inspect([]);assert(state.labels===0,'direction clears names and figures');
    await p.getByRole('button',{name:'Achievements',exact:true}).click();await p.getByRole('dialog').waitFor();await p.keyboard.press('Escape');
-   await p.locator('.campfire-toggle').click();await p.locator('.campfire-marshmallow.m-ready').waitFor();await p.locator('.campfire-eat').click();await p.waitForFunction(()=>document.querySelector('.campfire-count')?.textContent==='Marshmallow · 1');
+   await p.locator('.sky-direction-trigger').click();await p.waitForFunction(()=>window.__sky.facing==='north');
+   await p.locator('.campfire-toggle').click();await p.locator('.campfire-marshmallow.m-ready').waitFor();await p.locator('.campfire-eat').click();await p.waitForFunction(()=>document.querySelector('.campfire-count')?.textContent==='Marshmallow 1');
    report.checks.push({width,reducedMotion,name:'named-only clicks, sticky accumulation, last-name clear, Escape, clear button, keyboard, resize, direction, popup and campfire',ok:true});
   }finally{await c.close()}
  }

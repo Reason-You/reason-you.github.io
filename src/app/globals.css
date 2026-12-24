@@ -338,52 +338,83 @@ body {
   white-space: nowrap;
 }
 
-/* Slow caramel warmth on approach; quicker recovery on departure. */
+/* Marshmallow invitation in About: pure editorial typography matching site link voice (no boxes, no underlines). */
 .marshmallow-link {
-  color: var(--primary);
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin-top: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
   text-decoration: none;
+  transition: color 350ms ease;
+}
+
+.marshmallow-link-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 0.16rem;
+  color: var(--accent);
+  transition: color 220ms ease;
+}
+
+.marshmallow-link-title {
+  color: var(--accent);
+  font-weight: 600;
+  line-height: 1.45;
   transition: color 400ms ease;
 }
 
-.marshmallow-link strong {
+.marshmallow-link-title strong {
   color: inherit;
+  font-weight: inherit;
 }
 
 .marshmallow-link-arrow {
-  position: relative;
-  left: 0;
-  top: 0;
-  margin-inline-start: 0.25em;
-  font-size: 0.8em;
-  opacity: 0.8;
-  transition: left 400ms ease, top 400ms ease, opacity 400ms ease;
+  display: inline-block;
+  margin-inline-start: 0.3em;
+  color: currentColor;
+  font-size: 0.95em;
+  line-height: 1;
+  transform: translateX(0);
+  transition: transform 220ms ease;
+}
+
+.marshmallow-link:hover .marshmallow-link-title,
+.marshmallow-link:focus-visible .marshmallow-link-title {
+  color: var(--accent-dark);
+}
+
+html.dark .marshmallow-link:hover .marshmallow-link-title,
+html.dark .marshmallow-link:focus-visible .marshmallow-link-title {
+  color: var(--accent-light);
 }
 
 .marshmallow-link:hover .marshmallow-link-arrow,
 .marshmallow-link:focus-visible .marshmallow-link-arrow {
-  opacity: 1;
-  left: 1px;
-  top: -1px;
-  transition-duration: 800ms;
+  transform: translateX(3px);
+}
+
+.marshmallow-link:active .marshmallow-link-title {
+  color: var(--primary);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .marshmallow-link,
+  .marshmallow-link-mark,
+  .marshmallow-link-title,
+  .marshmallow-link-arrow {
+    transition: none;
+  }
+
   .marshmallow-link:hover .marshmallow-link-arrow,
   .marshmallow-link:focus-visible .marshmallow-link-arrow {
-    left: 0;
-    top: 0;
+    transform: none;
   }
-}
-
-.marshmallow-link:hover,
-.marshmallow-link:focus-visible {
-  color: #9a6b3f;
-  transition-duration: 800ms;
-}
-
-html.dark .marshmallow-link:hover,
-html.dark .marshmallow-link:focus-visible {
-  color: #c89a6b;
 }
 
 .sky-clear-names {
@@ -485,6 +516,25 @@ html.dark .marshmallow-link:focus-visible {
     flex-shrink: 0;
     overflow: visible;
     text-overflow: clip;
+  }
+}
+
+@media (max-width: 359px) {
+  .sky-controls-layout {
+    column-gap: 6px;
+  }
+
+  .sky-controls-layout .sky-controls-primary {
+    gap: 6px;
+  }
+
+  .sky-controls-layout .sky-controls-primary .sky-footer-action {
+    gap: 4px;
+    font-size: 11px;
+  }
+
+  .sky-controls-layout .sky-observation {
+    font-size: 11px;
   }
 }
 
@@ -675,9 +725,47 @@ html.dark .sky-location-popover {
 }
 
 .sky-time-button {
+  position: relative;
   justify-content: flex-start;
+  color: var(--accent);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: color 180ms ease;
+}
+
+.sky-time-icon {
+  color: currentColor;
+}
+
+.sky-time-button:hover,
+.sky-time-button:focus-visible {
+  color: var(--primary);
+}
+
+.sky-time-button.is-holding,
+.sky-time-button.is-coasting {
+  color: var(--accent);
+}
+
+.sky-time-charge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 7px;
+  height: 1.5px;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(var(--trail-progress, 0.1));
+  transition: transform 120ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-time-button,
+  .sky-time-charge {
+    transition: none;
+  }
 }
 
 .sky-time-pill {
@@ -697,10 +785,25 @@ html.dark .sky-location-popover {
 
 @media (max-width: 639px) {
   .sky-tool-button { font-size: 12.5px; }
-  .sky-time-offset { display: contents; }
-  .sky-time-pill { margin-inline-start: 8px; }
-  .sky-time-return { position: absolute; inset-inline-start: 0; bottom: 100%; }
-  .sky-time-travel:has(.sky-time-return) .sky-discovery-hint--trails { bottom: calc(100% + 44px); }
+  .sky-time-offset { gap: 6px; margin-inline-start: 6px; }
+  .sky-time-travel[data-reduced] .sky-time-offset { display: contents; }
+  .sky-time-travel[data-reduced] .sky-time-pill { margin-inline-start: 8px; }
+  .sky-time-travel[data-reduced] .sky-time-return { position: absolute; inset-inline-start: 0; bottom: calc(100% + 4px); }
+  .sky-time-travel[data-reduced]:has(.sky-time-return) .sky-discovery-hint--trails { bottom: calc(100% + 52px); }
+}
+
+@media (max-width: 419px) {
+  .look-up-sky:has(.sky-view-reset) .sky-time-travel:has(.sky-time-pill) .sky-time-offset { display: contents; }
+  .look-up-sky:has(.sky-view-reset) .sky-time-travel:has(.sky-time-pill) .sky-time-pill { margin-inline-start: 8px; }
+  .look-up-sky:has(.sky-view-reset) .sky-time-travel:has(.sky-time-pill) .sky-time-return { position: absolute; inset-inline-start: 0; bottom: calc(100% + 4px); }
+  .look-up-sky:has(.sky-view-reset) .sky-time-travel:has(.sky-time-pill):has(.sky-time-return) .sky-discovery-hint--trails { bottom: calc(100% + 52px); }
+}
+
+@media (max-width: 374px) {
+  .sky-time-travel:has(.sky-time-pill) .sky-time-offset { display: contents; }
+  .sky-time-travel:has(.sky-time-pill) .sky-time-pill { margin-inline-start: 8px; }
+  .sky-time-travel:has(.sky-time-pill) .sky-time-return { position: absolute; inset-inline-start: 0; bottom: calc(100% + 4px); }
+  .sky-time-travel:has(.sky-time-pill):has(.sky-time-return) .sky-discovery-hint--trails { bottom: calc(100% + 52px); }
 }
 
 @media (max-width: 359px) {

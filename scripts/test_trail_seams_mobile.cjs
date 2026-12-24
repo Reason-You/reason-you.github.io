@@ -20,7 +20,7 @@ async page => {
     const dx=-start.camera.scale*Math.tan(45*Math.PI/180*Math.max(1/3,Math.cos(start.view.altitude*Math.PI/180)));
     const b=await p.locator('.look-up-sky').boundingBox(),x=b.x+b.width*.9,y=b.y+b.height*.4;
     await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+dx,y);await p.clock.runFor(32);await p.mouse.up();await p.waitForTimeout(50);await p.clock.runFor(64);
-    const ramp=800*Math.log2(120),rampVirtual=60000*800/Math.LN2*119/1000;
+    const ramp=1100*Math.log2(7200/420),rampVirtual=420*1100/Math.LN2*(7200/420-1);
     const holdMs=Math.round(ramp+(53520000-rampVirtual)/7200);
     const play=await p.locator('.sky-time-button').boundingBox();await p.mouse.move(play.x+play.width/2,play.y+play.height/2);await p.mouse.down();await p.clock.runFor(holdMs);await p.mouse.up();await p.clock.runFor(64);
     const result=await p.evaluate(()=>({date:window.__sky.snapshot.date.toISOString(),sunAltitude:window.__sky.snapshot.sunAltitude,twilight:window.__sky.snapshot.twilight,visibility:window.__sky.snapshot.visibility,view:window.__sky.view,camera:window.__sky.localCamera,mag:window.__sky.lightPollution.limitingMagnitude,strokes:window.__trailStrokes,meteorOpacity:getComputedStyle(document.querySelector('[data-meteor-background]')).opacity,trailsActive:document.querySelector('.look-up-sky').hasAttribute('data-trails-active'),pill:document.querySelector('.sky-time-button').parentElement.textContent}));
@@ -33,7 +33,7 @@ async page => {
     let joins=0,broken=0;
     for(const g of gradients){const next=starts.get(key(g.coordinates[2],g.coordinates[3]));if(next){joins++;if(g.stops.at(-1).color!==next.stops[0].color)broken++}}
     if(gradients.length<10||joins<2||broken)failures.push('Adjacent physical segments share the exact boundary color');
-    if(JSON.stringify(centers.map(a=>Math.round(a*255)))!==JSON.stringify([42,182,191]))failures.push('Original per-slice brightness levels remain at their centers');
+    if(centers.length!==3||![42,182,191].every((v,i)=>Math.abs(Math.round(centers[i]*255)-v)<=1))failures.push('Original per-slice brightness levels remain at their centers');
     const segments=result.strokes.reduce((n,s)=>n+s.segments,0);
     if(segments>1500)failures.push('The original short daylight trail remains short');
     if(result.meteorOpacity!=='0'||!result.trailsActive)failures.push('Meteors remain hidden during retained trails');

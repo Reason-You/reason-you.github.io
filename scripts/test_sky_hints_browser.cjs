@@ -2,172 +2,1010 @@ async page => {
   const baseUrl = page.url().match(/^https?:\/\/[^/]+/)?.[0] || 'http://localhost:3000';
   const report = { checks: [], failures: [], errors: [] };
   const assert = (value, message) => { if (!value) report.failures.push(message); };
+  const disjoint = (a, b) => a && b && (a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5);
+
   const open = async (options = {}) => {
-    const c = await page.context().browser().newContext({ viewport: { width: options.width ?? (options.mobile ? 390 : 1280), height: options.mobile ? 844 : 900 },
-      hasTouch: !!options.mobile, isMobile: !!options.mobile, reducedMotion: options.reduced ? 'reduce' : 'no-preference', deviceScaleFactor: 1 });
-    await c.addInitScript(hidden => {
-      localStorage.setItem('theme-storage', JSON.stringify({ state: { theme: 'dark' }, version: 0 }));
-      if (hidden) { window.__qaHidden = true; Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__qaHidden }); }
-    }, options.hidden);
-    const p = await c.newPage(); p.on('pageerror', e => report.errors.push(e.message));
-    await p.clock.install({ time: new Date('2026-01-15T13:00:00Z') });
-    await p.goto(`${baseUrl}/stars-above/?skydebug=1&skyUtc=2026-01-15T13:00:00Z${options.east ? '&facing=east' : ''}`);
-    await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs'); await p.waitForTimeout(750);
-    await p.clock.pauseAt(new Date(await p.evaluate(() => Date.now() + 100)));
+    const c = await page.context().browser().newContext({
+      viewport: { width: options.width ?? (options.mobile ? 390 : 1280), height: options.height ?? (options.mobile ? 844 : 900) },
+      hasTouch: !!options.mobile,
+      isMobile: !!options.mobile,
+      reducedMotion: options.reduced ? 'reduce' : 'no-preference',
+      deviceScaleFactor: 1,
+      timezoneId: 'Asia/Shanghai',
+    });
+    const theme = options.theme ?? 'dark';
+    await c.addInitScript(({ hidden, theme }) => {
+      localStorage.setItem('theme-storage', JSON.stringify({ state: { theme }, version: 0 }));
+      if (hidden) {
+        window.__qaHidden = true;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__qaHidden });
+      }
+    }, { hidden: !!options.hidden, theme });
+    const p = await c.newPage();
+    p.on('pageerror', e => report.errors.push(e.message));
+    const utc = options.utc ?? '2026-01-15T13:00:00Z';
+    if (!options.liveClock) await p.clock.install({ time: new Date(utc) });
+    const path = options.path ?? `/stars-above/?skydebug=1&skyUtc=${encodeURIComponent(utc)}${options.east ? '&facing=east' : ''}`;
+    await p.goto(`${baseUrl}${path}`);
+    if (!options.skipSkyWait) {
+      await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs');
+      await p.waitForTimeout(750);
+      if (!options.liveClock) await p.clock.pauseAt(new Date(await p.evaluate(() => Date.now() + 100)));
+    }
     return { c, p };
   };
-  const polarisPrompt = 'Hold for trails';
+
+  const polarisPrompt = 'Which star barely moves?';
   const staticPrompt = 'Tap for trails';
   const hint = p => p.locator('.sky-discovery-hint');
-  const text = async p => (await hint(p).allTextContents()).map(t => t.trim());
+  const text = async p => (await hint(p).locator('.sky-discovery-hint-action').allTextContents()).map(t => t.trim());
   const advance = (p, ms) => p.clock.runFor(ms);
 
+  // 1. Desktop night: boxless floating hints, separate action & dismiss controls, double-click shield, direct taste
   {
     const { c, p } = await open();
     try {
-      await advance(p, 1400); assert((await text(p)).join() === polarisPrompt, 'desktop first prompt introduces the Polaris observation');
-      await p.waitForTimeout(230); await p.screenshot({ path: '.cache/sky-verification/hint-desktop-play.png' });
-      const style = await hint(p).evaluate(e => { const s = getComputedStyle(e); return { fontSize: s.fontSize, background: s.backgroundColor, border: s.borderWidth, color: s.color }; });
-      assert(style.background === 'rgba(0, 0, 0, 0)' && style.border === '0px', 'hint remains plain text without a card or border');
-      const view = await p.evaluate(() => window.__sky.view); await hint(p).click(); await advance(p, 250);
-      assert((await hint(p).count()) === 0 && (await p.locator('.sky-time-button').getAttribute('aria-pressed')) === 'false', 'clicking play hint only dismisses it');
-      assert(await p.evaluate(v => JSON.stringify(window.__sky.view) === JSON.stringify(v) && !localStorage.getItem('stars-above-learned-trails'), view), 'dismissal neither pans the sky nor marks trails learned');
-      await advance(p, 9000); assert((await hint(p).count()) === 0, 'dismissal ends the intro round');
-      report.checks.push({ case: 'desktop click dismissal', style });
+      await advance(p, 1200);
+      const texts = await text(p);
+      assert(texts.includes(polarisPrompt) && texts.includes('Click to roast'), `desktop night shows trails and roast hints: ${texts.join(' | ')}`);
+      const style = await hint(p).first().evaluate(e => {
+        const s = getComputedStyle(e);
+        return { border: s.borderTopWidth, bg: s.backgroundColor };
+      });
+      assert(style.border === '0px' && style.bg === 'rgba(0, 0, 0, 0)', `hints stay clean and boxless: ${JSON.stringify(style)}`);
+
+      // Dismiss Polaris hint; fire hint remains
+      const view = await p.evaluate(() => window.__sky.view);
+      await p.locator('.sky-discovery-hint[data-hint-kind="trails"] button').click();
+      await advance(p, 200);
+      assert((await text(p)).join() === 'Click to roast', 'dismissing trails hint leaves fire hint intact');
+      assert(await p.evaluate(v => JSON.stringify(window.__sky.view) === JSON.stringify(v) && !localStorage.getItem('stars-above-learned-trails'), view),
+        'dismissal neither pans nor marks trails learned');
+
+      // Rapid double click on "Click to roast" lights fire once and never extinguishes via fall-through
+      const fireBox = await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action').boundingBox();
+      await p.mouse.click(fireBox.x + fireBox.width / 2, fireBox.y + fireBox.height / 2);
+      await p.mouse.click(fireBox.x + fireBox.width / 2, fireBox.y + fireBox.height / 2);
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'true', 'double-clicking roast hint keeps fire lit');
+      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-fire') === '1'), 'clicking roast hint lights fire and records learning');
+      assert((await text(p)).join() === 'Click to taste', 'first ready marshmallow shows Click to taste');
+      assert(await p.getByRole('button', { name: 'Eat roasted marshmallow', exact: true }).count() === 1, 'Eat roasted marshmallow remains unique for strict selectors');
+
+      // Rapid double click on "Click to taste" eats once and never extinguishes fire
+      const tasteBox = await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-action').boundingBox();
+      await p.mouse.click(tasteBox.x + tasteBox.width / 2, tasteBox.y + tasteBox.height / 2);
+      await p.mouse.click(tasteBox.x + tasteBox.width / 2, tasteBox.y + tasteBox.height / 2);
+      await advance(p, 300);
+      await advance(p, 100);
+      assert((await p.locator('.campfire-count').innerText()).trim() === 'Marshmallow 1', 'clicking taste hint eats the marshmallow directly');
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'true', 'double-clicking taste hint keeps fire lit');
+      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-taste') === '1'), 'confirmed bite marks taste learned');
+      report.checks.push({ case: 'desktop night hints, double-click safety & direct taste' });
     } finally { await c.close(); }
   }
+
+  // 2. Desktop night single-click coast + Hold to keep going + re-press seamless takeover
   {
     const { c, p } = await open();
     try {
-      await advance(p, 8500); assert((await text(p)).join() === 'Click to roast', 'idle intro advances to one fire caption');
-      await p.waitForTimeout(230); await p.screenshot({ path: '.cache/sky-verification/hint-desktop-fire.png' });
-      const b = await hint(p).boundingBox(); await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-      await advance(p, 250);
-      assert((await p.getByRole('button', { name: 'Light campfire', exact: true }).count()) === 1, 'two quick hint clicks do not fall through and light the fire');
-      assert(!await p.evaluate(() => localStorage.getItem('stars-above-learned-fire')), 'dismissal does not mark fire learned');
-      await p.reload(); await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs'); await advance(p, 15000);
-      assert((await hint(p).count()) === 0, 'same session does not replay the intro after reload');
-      report.checks.push({ case: 'automatic second caption and double-click capture' });
+      await advance(p, 1200);
+      const button = p.locator('.sky-time-button');
+      assert((await button.innerText()).trim() === 'Star trails', 'resting button reads Star trails');
+      const b = await button.boundingBox();
+      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await p.mouse.down();
+      await advance(p, 120);
+      await p.mouse.up();
+      await advance(p, 200);
+      assert((await button.getAttribute('aria-pressed')) === 'false', 'aria-pressed clears on release while coasting');
+      assert(await p.locator('.look-up-sky').getAttribute('data-time-holding') !== null, 'night short click enters smooth coast');
+      await advance(p, 2700);
+      const pill = await p.locator('.sky-time-pill').innerText();
+      assert(pill.includes('m') && pill !== '+0m', `night short click coasts to meaningful trails: ${pill}`);
+      assert((await text(p)).includes('Hold to keep going'), 'night click demo follows up with Hold to keep going');
+      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-trails') === '1'), 'demo marks trails discovered');
+
+      // Re-press takeover during an active coast continues accelerating past the demo window
+      await p.mouse.down();
+      await advance(p, 120);
+      await p.mouse.up();
+      await advance(p, 600);
+      await p.mouse.down();
+      await advance(p, 2600);
+      assert((await button.getAttribute('aria-pressed')) === 'true', 're-pressing during coast takes over into manual hold');
+      await p.mouse.up();
+      await advance(p, 200);
+      const laterPill = await p.locator('.sky-time-pill').innerText();
+      assert(laterPill.includes('h'), `takeover hold accelerates beyond demo window: ${laterPill}`);
+      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-trails-hold') === '1'), 'manual hold takeover marks trails-hold learned');
+      report.checks.push({ case: 'night single-click coast & re-press takeover', pill, laterPill });
     } finally { await c.close(); }
   }
+
+  // 3. Daytime Fudan: no Polaris prompt, no daytime auto-coast, Tonight at 22:00 direct footer shortcut
   {
-    const { c, p } = await open();
-    try {
-      await advance(p, 1400); await p.getByRole('button', { name: 'Light campfire', exact: true }).click(); await advance(p, 2700);
-      assert((await text(p)).join() === 'Click to taste', 'the first ready marshmallow receives its contextual short caption');
-      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-fire') === '1'), 'successful lighting is remembered');
-      await p.waitForTimeout(230); await p.screenshot({ path: '.cache/sky-verification/hint-desktop-taste.png' });
-      await hint(p).click(); await advance(p, 250);
-      assert((await p.locator('.campfire-count').count()) === 0 && (await p.getByRole('button', { name: 'Extinguish campfire', exact: true }).count()) === 1, 'taste hint dismissal neither eats nor extinguishes');
-      await p.getByRole('button', { name: 'Eat roasted marshmallow', exact: true }).click(); await advance(p, 350);
-      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-taste') === '1'), 'only confirmed eating marks taste learned');
-      await advance(p, 4000); assert((await hint(p).count()) === 0, 'later marshmallows receive no repeated caption');
-      report.checks.push({ case: 'fire and first taste learning' });
-    } finally { await c.close(); }
-  }
-  {
-    const { c, p } = await open();
-    try {
-      await advance(p, 1400); const b = await p.locator('.sky-time-button').boundingBox();
-      assert((await p.locator('.sky-time-button').innerText()).trim() === 'Hold for trails', 'the hold action remains visible on the button');
-      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await advance(p, 350); await p.mouse.up(); await advance(p, 250);
-      assert(!await p.evaluate(() => localStorage.getItem('stars-above-learned-trails')), 'a short press is not marked as learning hold');
-      assert((await hint(p).count()) === 0, 'a short press keeps the action label as the only guidance');
-      await p.mouse.down(); await advance(p, 1250); await p.mouse.up(); await advance(p, 250);
-      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-trails') === '1'), 'an effective hold is remembered');
-      assert((await hint(p).count()) === 0, 'holding ends the intro');
-      await p.evaluate(() => sessionStorage.removeItem('stars-above-hints-started'));
-      await p.reload(); await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs'); await advance(p, 1400);
-      assert((await text(p)).join() === 'Click to roast', 'a learned play gesture is skipped on a later round');
-      report.checks.push({ case: 'hold threshold and persistent learning' });
-    } finally { await c.close(); }
-  }
-  {
-    const { c, p } = await open();
+    const { c, p } = await open({ utc: '2026-01-15T04:00:00Z', theme: 'light' });
     try {
       await advance(p, 1400);
+      const texts = await text(p);
+      assert(!texts.includes(polarisPrompt), 'daytime suppresses Polaris star-trail prompt');
+      assert(texts.includes('Click to roast'), 'daytime still offers campfire roast hint');
+      const tonight = p.getByRole('button', { name: 'Tonight at 22:00', exact: true });
+      assert(await tonight.isVisible(), 'Fudan daytime footer exposes Tonight at 22:00 directly');
+
       const button = p.locator('.sky-time-button');
-      const clock = p.locator('.stars-above-clock');
-      const previewTime = await clock.locator('time').getAttribute('datetime');
-      assert((await clock.innerText()).trim() === (await clock.locator('time').innerText()).trim(), 'the footer clock only shows observation time');
-      await button.focus(); await p.keyboard.down('Space'); await advance(p, 100);
-      assert((await button.getAttribute('aria-pressed')) === 'true', 'keyboard hold accelerates the sky');
-      assert(/\d+×/.test(await button.innerText()), 'the active button displays the time multiplier');
-      await p.keyboard.up('Space'); await advance(p, 250);
-      assert((await button.getAttribute('aria-pressed')) === 'false', 'Space release ends acceleration');
-      assert((await hint(p).count()) === 0, 'keyboard use dismisses the introductory prompt');
-      const toolbar = p.locator('.sky-time-travel');
-      const live = p.getByRole('button', { name: 'Back to live', exact: true });
-      assert(await live.count() === 0, 'only the trail reset is offered while a fixed preview is advanced');
-      await toolbar.getByRole('button', { name: 'Reset preview', exact: true }).press('Enter'); await advance(p, 32);
-      assert(await clock.locator('time').getAttribute('datetime') === previewTime, 'reset returns to the original preview time');
-      await toolbar.getByRole('button', { name: 'Back to live', exact: true }).press('Enter'); await advance(p, 32);
-      assert(await live.count() === 0 && !new URL(p.url()).searchParams.has('skyUtc'), 'leaving a preview restores the live clock');
-      report.checks.push({ case: 'keyboard feedback and prompt dismissal' });
+      const b = await button.boundingBox();
+      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await p.mouse.down();
+      await advance(p, 120);
+      await p.mouse.up();
+      await advance(p, 200);
+      assert(await p.locator('.look-up-sky').getAttribute('data-time-holding') === null, 'daytime tap does not auto-coast');
+
+      await tonight.click();
+      await advance(p, 1400);
+      const nightTexts = await text(p);
+      assert(nightTexts.includes(polarisPrompt), `Tonight at 22:00 activates Polaris prompt: ${nightTexts.join(' | ')}`);
+      const lightsOn = p.getByRole('button', { name: 'City lights on', exact: true });
+      assert(await lightsOn.isVisible() && (await lightsOn.getAttribute('aria-pressed')) === 'true',
+        'Tonight at 22:00 enters dark sky with active City lights on toggle');
+      await lightsOn.click();
+      await advance(p, 400);
+      const dimCity = p.getByRole('button', { name: 'Dim the city', exact: true });
+      assert(await dimCity.isVisible() && (await dimCity.getAttribute('aria-pressed')) === 'false',
+        'toggling City lights on switches back to Dim the city');
+      // Fudan location details sheet stays clean without duplicate light toggle
+      await p.getByRole('button', { name: 'Fudan University, location details' }).click();
+      const sheetText = await p.locator('.stars-above-location-sheet').innerText();
+      assert(!sheetText.includes('Ideal dark sky') && !sheetText.includes('City sky'),
+        `Fudan location sheet contains no duplicate light comparison controls: ${sheetText}`);
+      await p.getByRole('button', { name: 'Close location details' }).click();
+      report.checks.push({ case: 'daytime coherence, Tonight at 22:00 & deduplicated Dim the city toggle' });
     } finally { await c.close(); }
   }
+
+  // 4. Mobile 375x812: at most one hint at a time, zero overlap, single-row coordinates
   {
-    const { c, p } = await open({ east: true });
+    const { c, p } = await open({ mobile: true, width: 375 });
     try {
-      await advance(p, 8500); assert((await hint(p).count()) === 0, 'offscreen campfire receives no misplaced hint');
-      for (let i = 0; i < 3; i++) { await p.locator('.sky-direction-trigger').click(); await advance(p, 350); }
-      assert((await hint(p).count()) === 0, 'turning back to north does not replay skipped hints');
-      report.checks.push({ case: 'world-space visibility' });
-    } finally { await c.close(); }
-  }
-  {
-    const { c, p } = await open({ hidden: true });
-    try {
-      await advance(p, 5000);
-      assert((await hint(p).count()) === 0 && !await p.evaluate(() => sessionStorage.getItem('stars-above-hints-started')), 'a background opening does not consume the intro');
-      await p.evaluate(() => { window.__qaHidden = false; document.dispatchEvent(new Event('visibilitychange')); }); await advance(p, 1400);
-      assert((await text(p)).join() === polarisPrompt, 'foreground arrival starts the intro');
-      await p.evaluate(() => { window.__qaHidden = true; document.dispatchEvent(new Event('visibilitychange')); }); await advance(p, 250);
-      await p.evaluate(() => { window.__qaHidden = false; document.dispatchEvent(new Event('visibilitychange')); }); await advance(p, 9000);
-      assert((await hint(p).count()) === 0, 'a shown intro retires on leaving the page');
-      report.checks.push({ case: 'visibility event logic' });
-    } finally { await c.close(); }
-  }
-  for (const reduced of [false, true]) {
-    const { c, p } = await open({ mobile: true, reduced, width: reduced ? 320 : 390 });
-    try {
-      await advance(p, 1400); const first = await text(p);
-      assert(first.join() === (reduced ? staticPrompt : polarisPrompt), `mobile ${reduced ? 'reduced' : 'normal'} first caption uses the right gesture`);
+      await advance(p, 1400);
+      assert((await hint(p).count()) === 1, '375px mobile displays at most one hint at a time');
+      assert((await text(p)).join() === 'Tap to roast', 'mobile prioritizes campfire hint first');
+      assert(!(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)), '375px mobile introduces no horizontal overflow');
+
+      await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-close').click();
+      await advance(p, 250);
+      assert((await hint(p).count()) === 1 && (await text(p)).join() === polarisPrompt, 'dismissing fire hint reveals Polaris hint on mobile');
       const caption = await hint(p).boundingBox();
       const live = await p.getByRole('button', { name: 'Back to live', exact: true }).boundingBox();
-      assert(caption && live && caption.y + caption.height <= live.y + 0.5, 'the mobile hint leaves the preview return button available');
-      if (!reduced) {
-        await advance(p, 6600); assert((await text(p)).join() === 'Tap to roast', 'mobile fire caption uses Tap');
-        await p.waitForTimeout(230); await p.screenshot({ path: '.cache/sky-verification/hint-mobile-fire.png' });
-        const button = p.locator('.sky-time-button');
-        assert((await button.innerText()).trim() === 'Hold for trails', 'mobile hold label remains visible');
-        await button.tap(); await advance(p, 250);
-        assert((await hint(p).count()) === 0, 'a mobile tap dismisses the hint');
-      } else {
-        assert((await p.locator('.sky-time-button').innerText()).trim() === 'Show 1 hour of trails', 'reduced motion labels the exposure duration');
-        await p.locator('.sky-time-button').press('Enter'); await advance(p, 250);
-        const reset = await p.getByRole('button', { name: 'Reset preview', exact: true }).boundingBox();
-        const direction = await p.locator('.sky-direction-trigger').boundingBox();
-        const action = await p.locator('.sky-time-button').boundingBox();
-        const disjoint = (a, b) => a && b && (a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
-        assert(disjoint(reset, direction) && disjoint(action, direction), '320px static preview controls never intersect the direction button');
-        assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-trails') === '1'), 'reduced static exposure immediately records the click gesture');
-      }
-      const overflow = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-      assert(!overflow, 'mobile hints introduce no horizontal overflow');
+      assert(caption && live && caption.y + caption.height <= live.y + 0.5, 'mobile Polaris hint clears preview return button');
+
       const location = await p.locator('.stars-above-observation').evaluate(row => {
         const place = row.querySelector('.stars-above-place').getBoundingClientRect();
-        const coordinates = row.querySelector('.stars-above-coordinates');
-        const box = coordinates.getBoundingClientRect();
-        return { text: coordinates.textContent, right: box.right, viewport: innerWidth,
-          sameRow: Math.abs(place.y + place.height / 2 - box.y - box.height / 2) < 1 };
+        const coordinates = row.querySelector('.stars-above-coordinates').getBoundingClientRect();
+        return {
+          text: row.querySelector('.stars-above-coordinates').textContent,
+          right: coordinates.right,
+          viewport: innerWidth,
+          sameRow: Math.abs(place.y + place.height / 2 - coordinates.y - coordinates.height / 2) < 1,
+        };
       });
       assert(location.text === '31.2989° N, 121.5035° E' && location.sameRow && location.right <= location.viewport,
-        'both coordinates stay visible on the location row with the details closed');
-      report.checks.push({ case: reduced ? 'mobile reduced mode' : 'mobile touch copy', first });
+        `375px coordinates stay single-row and inside viewport: ${JSON.stringify(location)}`);
+      report.checks.push({ case: '375px mobile single-hint priority & layout' });
     } finally { await c.close(); }
   }
+
+  // 5. Homepage invitation card -> auto-ignite; News preserves query params
   {
+    const { c, p } = await open({ path: '/?skyUtc=2026-01-15T13:00:00Z', skipSkyWait: true, liveClock: true });
+    try {
+      await p.waitForSelector('.marshmallow-link');
+      assert((await p.locator('.marshmallow-link').innerText()).includes('roast marshmallows'),
+        'homepage invitation link renders cleanly');
+      const newsHref = await p.locator('a', { hasText: 'under the stars' }).getAttribute('href');
+      assert(newsHref && newsHref.includes('skyUtc=2026-01-15T13%3A00%3A00Z'), `News link preserves sky query: ${newsHref}`);
+      await p.locator('.marshmallow-link').click();
+      await p.waitForURL(/\/stars-above/);
+      await p.waitForFunction(() => document.querySelector('.campfire-decoration')?.getAttribute('data-fire-on') === 'true', null, { timeout: 4000 });
+      assert(await p.evaluate(() => !localStorage.getItem('stars-above-learned-fire')), 'auto-ignite does not falsely mark learned-fire');
+      report.checks.push({ case: 'homepage invitation card auto-ignite & News query forwarding' });
+    } finally { await c.close(); }
+  }
+
+  // 6. Mobile homepage first-screen visible top bar shortcut
+  {
+    const { c, p } = await open({ mobile: true, width: 375, path: '/', skipSkyWait: true, liveClock: true, theme: 'light' });
+    try {
+      await p.waitForSelector('.marshmallow-link');
+      const topShortcut = p.locator('nav a[href^="/stars-above"]:visible');
+      assert((await topShortcut.count()) === 1 && await topShortcut.isVisible(), 'mobile homepage top bar exposes visible Stars Above shortcut above the fold');
+      assert(!(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)), 'mobile homepage has zero horizontal overflow at 375px');
+      report.checks.push({ case: 'mobile homepage top bar & light mode' });
+    } finally { await c.close(); }
+  }
+
+  // 7. Mobile 320px reduced motion: zero overlap between Reset preview, explore hint, long button, and campfire count
+  {
+    const { c, p } = await open({ mobile: true, reduced: true, width: 320 });
+    try {
+      await advance(p, 1400);
+      await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action').click();
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-action').click();
+      await advance(p, 300);
+      await advance(p, 100);
+      assert((await text(p)).join() === staticPrompt, '320px reduced motion uses Tap for trails after campfire onboarding');
+      await p.locator('.sky-time-button').press('Enter');
+      await advance(p, 250);
+      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-trails') === '1'), 'reduced static exposure marks trails learned');
+
+      const reset = await p.getByRole('button', { name: 'Reset preview', exact: true }).boundingBox();
+      const direction = await p.locator('.sky-direction-trigger').boundingBox();
+      const action = await p.locator('.sky-time-button').boundingBox();
+      const countBox = await p.locator('.campfire-count').boundingBox();
+      assert(await p.locator('.sky-discovery-hint[data-hint-kind="explore"]').count() === 0, '320px explore hint stays hidden while campfire burns');
+      assert(disjoint(reset, direction) && disjoint(action, direction), '320px static preview controls never intersect direction button');
+      assert(disjoint(countBox, action) && disjoint(countBox, reset), '320px campfire count never intersects long trail button or reset button');
+      assert(!(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)), '320px reduced motion has zero horizontal overflow');
+      report.checks.push({ case: '320px mobile reduced motion zero overlap' });
+    } finally { await c.close(); }
+  }
+
+  // 8. Double-clicking close (including outer ::after hit-edge) never falls through; flame center stays unobstructed while roasting/ready
+  {
+    const { c, p } = await open();
+    try {
+      await advance(p, 1200);
+      const fireClose = await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-close').boundingBox();
+      assert(fireClose, 'fire close button renders');
+      const fireEdgeX = fireClose.x + fireClose.width + 6;
+      const fireEdgeY = fireClose.y + fireClose.height / 2;
+      await p.mouse.click(fireEdgeX, fireEdgeY);
+      await p.mouse.click(fireEdgeX, fireEdgeY);
+      await advance(p, 120);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'false',
+        'double-clicking outer edge of fire hint close never lights campfire');
+      assert(await p.locator('.sky-discovery-hint[data-hint-kind="fire"]').count() === 0, 'fire hint dismissed');
+
+      // Wait for shield expiry, then light via flame center and verify extinguishing works during roasting
+      await advance(p, 500);
+      const toggleBox = await p.locator('.campfire-toggle').boundingBox();
+      const fireCx = toggleBox.x + toggleBox.width / 2;
+      const fireCy = toggleBox.y + toggleBox.height / 2;
+      await p.mouse.click(fireCx, fireCy);
+      await advance(p, 600);
+      await advance(p, 800);
+      assert(await p.locator('.campfire-marshmallow.m-roasting').count() === 1, 'marshmallow entered roasting');
+      await p.mouse.click(fireCx, fireCy);
+      await advance(p, 350);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'false',
+        'clicking campfire center cleanly extinguishes while roasting');
+
+      // Relight, reach first ready marshmallow, double-click outer edge of taste close without extinguishing or eating
+      await p.mouse.click(fireCx, fireCy);
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      const tasteClose = await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-close').boundingBox();
+      assert(tasteClose, 'taste close button renders');
+      const tasteEdgeX = tasteClose.x + tasteClose.width + 6;
+      const tasteEdgeY = tasteClose.y + tasteClose.height / 2;
+      await p.mouse.click(tasteEdgeX, tasteEdgeY);
+      await p.mouse.click(tasteEdgeX, tasteEdgeY);
+      await advance(p, 120);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'true',
+        'double-clicking outer edge of taste hint close never extinguishes campfire');
+      assert(await p.locator('.campfire-count').count() === 0, 'dismissing taste hint does not eat marshmallow');
+
+      // Wait for shield expiry, verify clicking flame center extinguishes cleanly while marshmallow is ready
+      await advance(p, 500);
+      await p.mouse.click(fireCx, fireCy);
+      await advance(p, 350);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'false',
+        'clicking campfire center cleanly extinguishes while marshmallow is ready');
+      report.checks.push({ case: 'close double-click shield & flame center clearance' });
+    } finally { await c.close(); }
+  }
+
+  // 9. 320px after static trails while fire burns: explore stays hidden and 2nd marshmallow is directly edible at its center
+  {
+    const { c, p } = await open({ mobile: true, reduced: true, width: 320 });
+    try {
+      await advance(p, 1400);
+      await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action').click();
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-action').click();
+      await advance(p, 350);
+      await p.locator('.sky-time-button').press('Enter');
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      assert(await p.locator('.campfire-marshmallow.m-ready').count() === 1, 'second marshmallow reaches ready on 320px');
+      assert(await p.locator('.sky-discovery-hint[data-hint-kind="explore"]').count() === 0,
+        'explore hint stays hidden while campfire burns in view');
+
+      const secondCenter = await p.evaluate(() => {
+        const body = document.querySelector('.campfire-marshmallow-body ellipse');
+        const rect = body.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      await p.touchscreen.tap(secondCenter.x, secondCenter.y);
+      await advance(p, 350);
+      assert((await p.locator('.campfire-count').innerText()).trim() === 'Marshmallows 2',
+        '2nd marshmallow on 320px is unobstructed and directly edible');
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'true',
+        'eating 2nd marshmallow keeps fire burning');
+
+      // Once extinguished, explore hint can surface cleanly above Reset preview
+      const toggleBox = await p.locator('.campfire-toggle').boundingBox();
+      await p.touchscreen.tap(toggleBox.x + toggleBox.width / 2, toggleBox.y + toggleBox.height / 2);
+      await advance(p, 350);
+      const exploreBox = await p.locator('.sky-discovery-hint[data-hint-kind="explore"]').boundingBox();
+      const resetBox = await p.getByRole('button', { name: 'Reset preview', exact: true }).boundingBox();
+      assert(exploreBox && disjoint(exploreBox, resetBox), 'explore hint appears cleanly after extinguishing and clears Reset preview');
+      report.checks.push({ case: '320px 2nd marshmallow unobstructed after static trails' });
+    } finally { await c.close(); }
+  }
+
+  // 10. Switching theme mid-coast keeps .look-up-star-focus at 0 until coast settles
+  {
+    const { c, p } = await open();
+    try {
+      await advance(p, 1200);
+      const button = p.locator('.sky-time-button');
+      const b = await button.boundingBox();
+      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await p.mouse.down();
+      await advance(p, 120);
+      await p.mouse.up();
+      await advance(p, 200);
+      assert(await p.locator('.look-up-sky').getAttribute('data-time-holding') !== null, 'coast is active');
+      assert(await p.locator('.look-up-star-focus').count() === 0, 'no star focus buttons during coast');
+
+      const themeButton = p.locator('button[title^="Current theme:"]:visible');
+      await themeButton.click();
+      await themeButton.click();
+      await advance(p, 120);
+      assert(!(await p.evaluate(() => document.documentElement.classList.contains('dark'))), 'theme switched to light mid-coast');
+      assert(await p.locator('.look-up-star-focus').count() === 0, 'theme switch mid-coast does not repopulate stale focusable stars');
+      assert(await p.locator('.look-up-sky').getAttribute('data-time-holding') !== null, 'coast continues after theme switch');
+
+      await advance(p, 2600);
+      assert(await p.locator('.look-up-star-focus').count() > 0, 'focusable stars repopulate after coast settles');
+      report.checks.push({ case: 'theme switch mid-coast keeps focusable stars cleared' });
+    } finally { await c.close(); }
+  }
+
+  // 11. Enabling reduced motion mid-hold (outside pointer release, Space/Enter keyboard repeat) never jumps +1h; mid-eat reduced motion preserves timer; fresh click/key works after
+  {
+    const { c, p } = await open();
+    try {
+      await advance(p, 1200);
+      await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action').click();
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      assert(await p.evaluate(() => getComputedStyle(document.querySelector('.campfire-marshmallow-body')).animationName === 'marshmallow-sway'),
+        'marshmallow sways before reduced motion');
+
+      const waitReduced = () => p.waitForFunction(() => document.querySelector('.sky-time-button')?.textContent?.includes('Show 1 hour of trails'));
+      const waitNormal = () => p.waitForFunction(() => document.querySelector('.sky-time-button')?.textContent?.includes('Star trails'));
+
+      // 11a. Pointer hold -> dynamic reduced motion -> release OUTSIDE button must NOT jump +1h
+      const button = p.locator('.sky-time-button');
+      const b = await button.boundingBox();
+      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await p.mouse.down();
+      await advance(p, 350);
+      await p.emulateMedia({ reducedMotion: 'reduce' });
+      await waitReduced();
+      await p.mouse.move(b.x + b.width + 60, b.y - 40);
+      await p.mouse.up();
+      await advance(p, 200);
+      const afterPointerOutsidePill = (await p.locator('.sky-time-pill').innerText()).trim();
+      assert(!afterPointerOutsidePill.includes('1h'), `outside pointer release after mid-hold reduced motion must not jump +1h: ${afterPointerOutsidePill}`);
+      assert(await p.evaluate(() => getComputedStyle(document.querySelector('.campfire-marshmallow-body')).animationName === 'none'),
+        'dynamic reduced motion immediately halts marshmallow sway');
+
+      // Fresh pointer click in reduced mode triggers static +1h exposure cleanly
+      await button.click();
+      await advance(p, 200);
+      const freshClickPill = (await p.locator('.sky-time-pill').innerText()).trim();
+      assert(freshClickPill.includes('1h'), `fresh click in reduced mode triggers +1h static exposure: ${freshClickPill}`);
+
+      // 11b. Space hold -> dynamic reduced motion -> keyboard repeat -> release must NOT jump +1h
+      await p.getByRole('button', { name: 'Reset preview', exact: true }).click();
+      await p.emulateMedia({ reducedMotion: 'no-preference' });
+      await waitNormal();
+      await advance(p, 150);
+      await button.focus();
+      await p.keyboard.down('Space');
+      await advance(p, 350);
+      await p.emulateMedia({ reducedMotion: 'reduce' });
+      await waitReduced();
+      await p.evaluate(() => {
+        const el = document.querySelector('.sky-time-button');
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', repeat: true, bubbles: true, cancelable: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', repeat: true, bubbles: true, cancelable: true }));
+      });
+      await p.keyboard.up('Space');
+      await advance(p, 200);
+      const afterSpacePill = (await p.locator('.sky-time-pill').innerText()).trim();
+      assert(!afterSpacePill.includes('1h'), `Space repeat + release after mid-hold reduced motion must not jump +1h: ${afterSpacePill}`);
+
+      await p.keyboard.press('Space');
+      await advance(p, 200);
+      const freshSpacePill = (await p.locator('.sky-time-pill').innerText()).trim();
+      assert(freshSpacePill.includes('1h'), `fresh Space press in reduced mode triggers +1h static exposure: ${freshSpacePill}`);
+
+      // 11c. Enter hold -> dynamic reduced motion -> two repeat keydowns -> release must NOT jump +1h/+2h
+      await p.getByRole('button', { name: 'Reset preview', exact: true }).click();
+      await p.emulateMedia({ reducedMotion: 'no-preference' });
+      await waitNormal();
+      await advance(p, 150);
+      await button.focus();
+      await p.keyboard.down('Enter');
+      await advance(p, 350);
+      await p.emulateMedia({ reducedMotion: 'reduce' });
+      await waitReduced();
+      await p.evaluate(() => {
+        const el = document.querySelector('.sky-time-button');
+        const e1 = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: true, bubbles: true, cancelable: true });
+        el.dispatchEvent(e1);
+        if (!e1.defaultPrevented) el.click();
+        const e2 = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: true, bubbles: true, cancelable: true });
+        el.dispatchEvent(e2);
+        if (!e2.defaultPrevented) el.click();
+      });
+      await p.keyboard.up('Enter');
+      await advance(p, 200);
+      const afterEnterPill = (await p.locator('.sky-time-pill').innerText()).trim();
+      assert(!afterEnterPill.includes('1h') && !afterEnterPill.includes('2h'), `Enter repeat + release after mid-hold reduced motion must not jump hours: ${afterEnterPill}`);
+
+      await p.keyboard.press('Enter');
+      await advance(p, 200);
+      const freshEnterPill = (await p.locator('.sky-time-pill').innerText()).trim();
+      assert(freshEnterPill.includes('1h'), `fresh Enter press in reduced mode triggers +1h static exposure: ${freshEnterPill}`);
+
+      // 11d. Switching reduced motion 220ms into eating must NOT reset confirmation timer
+      await p.emulateMedia({ reducedMotion: 'no-preference' });
+      await waitNormal();
+      await p.locator('.campfire-eat').click();
+      await advance(p, 220);
+      await p.emulateMedia({ reducedMotion: 'reduce' });
+      await waitReduced();
+      await advance(p, 80);
+      assert((await p.locator('.campfire-count').innerText()).trim() === 'Marshmallow 1',
+        'dynamic reduced motion mid-eating preserves confirmation timer without resetting');
+      report.checks.push({ case: 'dynamic reduced motion mid-hold & mid-eat timer', afterPointerOutsidePill, afterSpacePill, afterEnterPill });
+    } finally { await c.close(); }
+  }
+
+  // 11e. Switching to reduced motion right after coast clears Hold to keep going, and repeated Enter in reduced mode adds only +1h
+  {
+    const { c, p } = await open();
+    try {
+      await advance(p, 1200);
+      const waitReduced = () => p.waitForFunction(() => document.querySelector('.sky-time-button')?.textContent?.includes('Show 1 hour of trails'));
+      const tb = await p.locator('.sky-time-button').boundingBox();
+      await p.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2);
+      await p.mouse.down();
+      await advance(p, 120);
+      await p.mouse.up();
+      await advance(p, 2800);
+      assert((await text(p)).includes('Hold to keep going'), 'coast demo shows Hold to keep going before reduced motion');
+      await p.emulateMedia({ reducedMotion: 'reduce' });
+      await waitReduced();
+      await advance(p, 100);
+      assert(!(await text(p)).includes('Hold to keep going'), 'enabling reduced motion clears Hold to keep going');
+      await p.getByRole('button', { name: 'Reset preview', exact: true }).click();
+      await advance(p, 100);
+      await p.locator('.sky-time-button').focus();
+      await p.evaluate(() => {
+        const el = document.querySelector('.sky-time-button');
+        for (let i = 0; i < 4; i++) {
+          const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: i > 0, bubbles: true, cancelable: true });
+          el.dispatchEvent(ev);
+          if (!ev.defaultPrevented) el.click();
+        }
+      });
+      await advance(p, 200);
+      const reducedRepeatPill = (await p.locator('.sky-time-pill').innerText()).trim();
+      assert(reducedRepeatPill === '+1h', `holding Enter in reduced mode fires only one +1h exposure: ${reducedRepeatPill}`);
+      report.checks.push({ case: 'reduced motion clears holdMore & suppresses Enter repeat', reducedRepeatPill });
+    } finally { await c.close(); }
+  }
+
+  // 12. Normal-motion 320px & 375px mobile: double-tap Tap to roast does not flash/dismiss trails; trails clears flame & 2nd marshmallow
+  for (const width of [320, 375]) {
+    const { c, p } = await open({ mobile: true, width });
+    try {
+      await advance(p, 1400);
+      const roastAction = p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action');
+      const rb = await roastAction.boundingBox();
+      await p.touchscreen.tap(rb.x + rb.width / 2, rb.y + rb.height / 2);
+      await p.touchscreen.tap(rb.x + rb.width / 2, rb.y + rb.height / 2);
+      await advance(p, 200);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'true', `${width}px double-tap roast keeps fire lit`);
+      assert(await p.locator('.sky-discovery-hint[data-hint-kind="trails"]').count() === 0,
+        `${width}px trails hint does not flash prematurely before first taste`);
+
+      // First marshmallow ready -> taste it -> Polaris hint appears in left column clear of flame & 2nd marshmallow
+      await advance(p, 500);
+      await advance(p, 800);
+      await advance(p, 1300);
+      await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-action').click();
+      await advance(p, 300);
+      await advance(p, 100);
+      assert((await p.locator('.campfire-count').innerText()).trim() === 'Marshmallow 1', `${width}px eats first marshmallow`);
+      assert((await text(p)).join() === polarisPrompt, `${width}px shows Polaris hint after first taste`);
+
+      // Wait for 2nd marshmallow ready while Polaris hint is visible
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      const geom = await p.evaluate(() => {
+        const trails = document.querySelector('.sky-discovery-hint[data-hint-kind="trails"]').getBoundingClientRect();
+        const fire = document.querySelector('.campfire-toggle').getBoundingClientRect();
+        const m = document.querySelector('.campfire-marshmallow-body ellipse').getBoundingClientRect();
+        return {
+          trailsRight: trails.right,
+          fireCx: fire.left + fire.width / 2,
+          fireCy: fire.top + fire.height / 2,
+          mCx: m.left + m.width / 2,
+          mCy: m.top + m.height / 2,
+        };
+      });
+      assert(geom.trailsRight + 4 < geom.fireCx, `${width}px Polaris hint stays left of flame center: ${JSON.stringify(geom)}`);
+      await p.touchscreen.tap(geom.mCx, geom.mCy);
+      await advance(p, 350);
+      assert((await p.locator('.campfire-count').innerText()).trim() === 'Marshmallows 2',
+        `${width}px 2nd marshmallow tappable while Polaris hint is visible`);
+      await p.touchscreen.tap(geom.fireCx, geom.fireCy);
+      await advance(p, 350);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'false',
+        `${width}px flame center extinguishes cleanly while Polaris hint is visible`);
+      report.checks.push({ case: `${width}px normal-motion trails clearance & double-tap roast`, geom });
+    } finally { await c.close(); }
+  }
+
+  // 12b. Live 375x812 night sky (no Back to live): tapping visible left lobe of flame extinguishes fire without hitting trails hint
+  {
+    const { c, p } = await open({ mobile: true, width: 375, height: 812, path: '/stars-above/?skydebug=1' });
+    try {
+      await advance(p, 1400);
+      await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action').tap();
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-action').tap();
+      await advance(p, 300);
+      await advance(p, 100);
+      assert((await text(p)).join() === polarisPrompt, 'live 375x812 shows Polaris hint after first taste');
+      const leftFlame = await p.evaluate(() => {
+        const fire = document.querySelector('.campfire-toggle').getBoundingClientRect();
+        return { x: fire.left + fire.width / 2 - 17, y: fire.top + fire.height / 2 };
+      });
+      await p.touchscreen.tap(leftFlame.x, leftFlame.y);
+      await advance(p, 350);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'false',
+        'live 375x812 tapping visible left flame lobe extinguishes fire instead of dismissing trails hint');
+      assert((await text(p)).join() === polarisPrompt, 'live 375x812 trails hint remains intact after left-flame extinguish');
+      report.checks.push({ case: 'live 375x812 left-flame tap clears trails hint', leftFlame });
+    } finally { await c.close(); }
+  }
+
+  // 13. Tall phones (412x915, 430x932) & short landscape (568x320, 480x320): real-clock deterministic 3rd-bite toast is opaque, clears count, and stays inside sky clip
+  await Promise.all([[412, 915, false], [430, 932, false], [568, 320, true], [480, 320, true]].map(async ([width, height, landscape]) => {
+    const c = await page.context().browser().newContext({
+      viewport: { width, height },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: 'no-preference',
+      deviceScaleFactor: 1,
+      timezoneId: 'Asia/Shanghai',
+    });
+    await c.addInitScript(() => {
+      localStorage.setItem('theme-storage', JSON.stringify({ state: { theme: 'dark' }, version: 0 }));
+      Math.random = () => 0.2;
+    });
+    const p = await c.newPage();
+    p.on('pageerror', e => report.errors.push(e.message));
+    const utc = '2026-01-15T13:00:00Z';
+    await p.goto(`${baseUrl}/stars-above/?skydebug=1&skyUtc=${encodeURIComponent(utc)}`);
+    await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs');
+    try {
+      await p.locator('.campfire-toggle').tap();
+      for (let i = 1; i <= 3; i++) {
+        await p.waitForSelector('.campfire-marshmallow.m-ready');
+        await p.locator('.campfire-eat').tap();
+        await p.waitForFunction(n => document.querySelector('.campfire-count')?.textContent?.trim() === (n === 1 ? 'Marshmallow 1' : `Marshmallows ${n}`), i);
+      }
+      await p.waitForFunction(() => {
+        const toast = document.querySelector('.campfire-notification');
+        return Boolean(toast && toast.textContent?.includes('A Taste of the Stars') && Number(getComputedStyle(toast).opacity) > 0.9);
+      }, null, { timeout: 3000 });
+      const toastInfo = await p.evaluate(() => {
+        const toast = document.querySelector('.campfire-notification');
+        const sky = document.querySelector('.look-up-sky').getBoundingClientRect();
+        const count = document.querySelector('.campfire-count').getBoundingClientRect();
+        const flames = document.querySelector('.campfire-flames')?.getBoundingClientRect() ?? null;
+        const marshmallow = document.querySelector('.campfire-marshmallow-body ellipse')?.getBoundingClientRect() ?? null;
+        const ach = document.querySelector('.campfire-log-trigger')?.getBoundingClientRect() ?? null;
+        const dir = document.querySelector('.sky-direction-trigger')?.getBoundingClientRect() ?? null;
+        const rect = r => r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+        if (!toast) return null;
+        return {
+          text: toast.textContent,
+          opacity: Number(getComputedStyle(toast).opacity),
+          box: rect(toast.getBoundingClientRect()),
+          sky: rect(sky),
+          count: rect(count),
+          flames: rect(flames),
+          marshmallow: rect(marshmallow),
+          ach: rect(ach),
+          dir: rect(dir),
+        };
+      });
+      assert(toastInfo && toastInfo.text.includes('A Taste of the Stars') && toastInfo.opacity > 0.9,
+        `${width}x${height} 3rd-bite achievement toast is visibly rendered: ${JSON.stringify(toastInfo)}`);
+      assert(toastInfo.box.y >= toastInfo.sky.y - 0.5 && toastInfo.box.y + toastInfo.box.height <= toastInfo.sky.y + toastInfo.sky.height + 0.5,
+        `${width}x${height} achievement toast stays inside sky clip: ${JSON.stringify(toastInfo)}`);
+      assert(toastInfo.count.y >= toastInfo.sky.y - 0.5 && toastInfo.count.y + toastInfo.count.height <= toastInfo.sky.y + toastInfo.sky.height + 0.5,
+        `${width}x${height} campfire count stays inside sky clip: ${JSON.stringify(toastInfo)}`);
+      if (!landscape) {
+        assert(toastInfo.box.y + toastInfo.box.height <= toastInfo.count.y - 12,
+          `${width}x${height} achievement toast clears Marshmallows 3 count: ${JSON.stringify(toastInfo)}`);
+      } else {
+        assert(disjoint(toastInfo.box, toastInfo.count), `${width}x${height} landscape toast clears campfire count`);
+        assert(!toastInfo.flames || disjoint(toastInfo.box, toastInfo.flames), `${width}x${height} landscape toast clears flames`);
+        assert(!toastInfo.marshmallow || disjoint(toastInfo.box, toastInfo.marshmallow), `${width}x${height} landscape toast clears marshmallow`);
+        assert(!toastInfo.ach || disjoint(toastInfo.box, toastInfo.ach), `${width}x${height} landscape toast clears Achievements`);
+        assert(!toastInfo.dir || disjoint(toastInfo.box, toastInfo.dir), `${width}x${height} landscape toast clears North`);
+        // Verify Grid center tap works cleanly on 568x320 without any hint covering it
+        const grid = p.locator('.sky-guides-toggle');
+        const gb = await grid.boundingBox();
+        await p.touchscreen.tap(gb.x + gb.width / 2, gb.y + gb.height / 2);
+        assert((await grid.getAttribute('aria-pressed')) === 'true', `${width}x${height} Grid button is unobstructed by hints`);
+      }
+      report.checks.push({ case: `${width}x${height} 3rd-bite toast visibility & clearance`, opacity: toastInfo.opacity, gap: Math.round(toastInfo.count.y - (toastInfo.box.y + toastInfo.box.height)) });
+    } finally { await c.close(); }
+  }));
+
+  // 14. Mobile top-bar Stars Above shortcut and brand logo close open hamburger menu & shortcut stays transparent
+  {
+    const { c, p } = await open({ mobile: true, width: 375, path: '/', skipSkyWait: true, liveClock: true, theme: 'dark' });
+    try {
+      await p.waitForSelector('.marshmallow-link');
+      const menuBtn = p.getByRole('button', { name: 'Open main menu' });
+      const shortcut = p.locator('nav a[href^="/stars-above"]:visible').first();
+      const homeBg = await shortcut.evaluate(el => getComputedStyle(el).backgroundColor);
+      assert(homeBg === 'rgba(0, 0, 0, 0)', `mobile shortcut on homepage has transparent background: ${homeBg}`);
+      assert((await menuBtn.getAttribute('aria-expanded')) === 'false', 'mobile menu starts closed');
+
+      await menuBtn.tap();
+      await p.waitForFunction(() => document.querySelector('nav button[aria-expanded]')?.getAttribute('aria-expanded') === 'true');
+      await shortcut.tap();
+      await p.waitForURL(/\/stars-above/);
+      await p.waitForTimeout(350);
+      assert((await menuBtn.getAttribute('aria-expanded')) === 'false', 'tapping top-bar Stars Above shortcut closes open mobile menu');
+      const activeBg = await p.locator('nav a[href^="/stars-above"]:visible').first().evaluate(el => getComputedStyle(el).backgroundColor);
+      assert(activeBg === 'rgba(0, 0, 0, 0)', `active mobile shortcut on /stars-above has transparent background: ${activeBg}`);
+
+      // Opening menu on /stars-above and tapping the brand logo also closes the menu
+      await menuBtn.tap();
+      await p.waitForFunction(() => document.querySelector('nav button[aria-expanded]')?.getAttribute('aria-expanded') === 'true');
+      await p.locator('nav a:has(img)').first().tap();
+      await p.waitForURL(u => u.pathname === '/');
+      await p.waitForTimeout(350);
+      assert((await menuBtn.getAttribute('aria-expanded')) === 'false', 'tapping brand logo closes open mobile menu');
+      report.checks.push({ case: 'mobile top-bar shortcut & logo close menu + transparent bg', homeBg, activeBg });
+    } finally { await c.close(); }
+  }
+
+  // 15. Horizontal & diagonal pans (320x568 left 52px; 375x812 & 430x932 left 90px down 20px): neither trails hint nor Back to live intercepts campfire taps
+  for (const [width, height, dx, dy] of [[320, 568, -52, 0], [375, 812, -90, 20], [430, 932, -90, 20]]) {
+    const c = await page.context().browser().newContext({
+      viewport: { width, height },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: 'no-preference',
+      deviceScaleFactor: 1,
+      timezoneId: 'Asia/Shanghai',
+    });
+    await c.addInitScript(() => {
+      localStorage.setItem('theme-storage', JSON.stringify({ state: { theme: 'dark' }, version: 0 }));
+      Math.random = () => 0.2;
+    });
+    const p = await c.newPage();
+    p.on('pageerror', e => report.errors.push(e.message));
+    const utc = '2026-01-15T13:00:00Z';
+    await p.clock.install({ time: new Date(utc) });
+    await p.goto(`${baseUrl}/stars-above/?skydebug=1&skyUtc=${encodeURIComponent(utc)}`);
+    await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs');
+    await p.waitForTimeout(750);
+    await p.clock.pauseAt(new Date(await p.evaluate(() => Date.now() + 100)));
+    try {
+      await advance(p, 1400);
+      await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action').tap();
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-action').tap();
+      await advance(p, 300);
+      await advance(p, 100);
+      assert((await p.locator('.campfire-count').innerText()).trim() === 'Marshmallow 1', `${width}x${height} ate 1st marshmallow before pan`);
+
+      const dragStart = { x: Math.round(width * 0.65), y: 200 };
+      await p.mouse.move(dragStart.x, dragStart.y);
+      await p.mouse.down();
+      await p.mouse.move(dragStart.x + dx, dragStart.y + dy, { steps: 6 });
+      await p.mouse.up();
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      assert(await p.locator('.sky-discovery-hint[data-hint-kind="trails"]').count() === 0,
+        `${width}x${height} trails hint suppresses when panned campfire enters its zone`);
+
+      const pannedTargets = await p.evaluate(() => {
+        const fire = document.querySelector('.campfire-toggle').getBoundingClientRect();
+        const m = document.querySelector('.campfire-marshmallow-body ellipse').getBoundingClientRect();
+        return {
+          fireCx: fire.left + fire.width / 2,
+          fireCy: fire.top + fire.height / 2,
+          mCx: m.left + m.width / 2,
+          mCy: m.top + m.height / 2,
+        };
+      });
+      await p.touchscreen.tap(pannedTargets.mCx, pannedTargets.mCy);
+      await advance(p, 350);
+      assert((await p.locator('.campfire-count').innerText()).trim() === 'Marshmallows 2',
+        `${width}x${height} 2nd marshmallow tappable after pan (${dx}, ${dy})`);
+      assert(await p.getByRole('button', { name: 'Back to live', exact: true }).isVisible(),
+        `${width}x${height} tapping panned marshmallow does not trigger Back to live`);
+      await p.touchscreen.tap(pannedTargets.fireCx, pannedTargets.fireCy);
+      await advance(p, 350);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'false',
+        `${width}x${height} flame center extinguishes cleanly after pan (${dx}, ${dy})`);
+      report.checks.push({ case: `${width}x${height} panned (${dx},${dy}) campfire & Back to live clear` });
+    } finally { await c.close(); }
+  }
+
+  // 16. After eating, reduced trails, and extinguishing on 375x812 & 430x932, explore hint never blocks relighting campfire
+  for (const [width, height] of [[375, 812], [430, 932]]) {
+    const c = await page.context().browser().newContext({
+      viewport: { width, height },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: 'reduce',
+      deviceScaleFactor: 1,
+      timezoneId: 'Asia/Shanghai',
+    });
+    await c.addInitScript(() => {
+      localStorage.setItem('theme-storage', JSON.stringify({ state: { theme: 'dark' }, version: 0 }));
+    });
+    const p = await c.newPage();
+    p.on('pageerror', e => report.errors.push(e.message));
+    const utc = '2026-01-15T13:00:00Z';
+    await p.clock.install({ time: new Date(utc) });
+    await p.goto(`${baseUrl}/stars-above/?skydebug=1&skyUtc=${encodeURIComponent(utc)}`);
+    await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs');
+    await p.waitForTimeout(750);
+    await p.clock.pauseAt(new Date(await p.evaluate(() => Date.now() + 100)));
+    try {
+      await advance(p, 1400);
+      await p.locator('.sky-discovery-hint[data-hint-kind="fire"] .sky-discovery-hint-action').tap();
+      await advance(p, 600);
+      await advance(p, 800);
+      await advance(p, 1300);
+      await p.locator('.sky-discovery-hint[data-hint-kind="taste"] .sky-discovery-hint-action').tap();
+      await advance(p, 300);
+      await advance(p, 100);
+      await p.locator('.sky-time-button').tap();
+      await advance(p, 250);
+      const fireBox = await p.locator('.campfire-toggle').boundingBox();
+      await p.touchscreen.tap(fireBox.x + fireBox.width / 2, fireBox.y + fireBox.height / 2);
+      await advance(p, 350);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'false', `${width}x${height} fire extinguished`);
+      const exploreBox = await p.locator('.sky-discovery-hint[data-hint-kind="explore"]').boundingBox();
+      assert(exploreBox && exploreBox.x > fireBox.x + fireBox.width / 2 + 12,
+        `${width}x${height} explore hint stays strictly right of campfire center: explore=${JSON.stringify(exploreBox)} fire=${JSON.stringify(fireBox)}`);
+      await p.touchscreen.tap(fireBox.x + fireBox.width / 2, fireBox.y + fireBox.height / 2);
+      await advance(p, 250);
+      assert(await p.locator('.campfire-decoration').getAttribute('data-fire-on') === 'true',
+        `${width}x${height} single tap relights campfire cleanly while explore hint is visible`);
+      report.checks.push({ case: `${width}x${height} explore hint clears campfire relight` });
+    } finally { await c.close(); }
+  }
+
+  // 17. Touch tap on Dim the city / City lights on keeps accent color accurate (no sticky :hover reversal) & 320px China unclipped
+  for (const width of [320, 375]) {
+    const { c, p } = await open({ mobile: true, width, height: 812 });
+    try {
+      await advance(p, 1200);
+      const colors = await p.evaluate(() => {
+        const root = getComputedStyle(document.documentElement);
+        const probe = (val) => {
+          const d = document.createElement('span');
+          d.style.color = val;
+          document.body.appendChild(d);
+          const out = getComputedStyle(d).color;
+          d.remove();
+          return out;
+        };
+        return { accent: probe(root.getPropertyValue('--accent').trim()) };
+      });
+      const dimBtn = p.getByRole('button', { name: 'Dim the city', exact: true });
+      await dimBtn.tap();
+      await advance(p, 200);
+      const activeBtn = p.getByRole('button', { name: 'City lights on', exact: true });
+      const activeColor = await activeBtn.evaluate(el => getComputedStyle(el).color);
+      assert(activeColor === colors.accent, `${width}px active City lights on stays accent color after touch tap (${activeColor} vs ${colors.accent})`);
+      await activeBtn.tap();
+      await advance(p, 200);
+      const idleColor = await dimBtn.evaluate(el => getComputedStyle(el).color);
+      assert(idleColor !== colors.accent, `${width}px inactive Dim the city does not stick to accent color after touch tap (${idleColor})`);
+
+      if (width === 320) {
+        const obs = await p.locator('.stars-above-observation').evaluate(row => {
+          const wrap = row.querySelector('.stars-above-place-country').getBoundingClientRect();
+          const country = row.querySelector('.stars-above-country').getBoundingClientRect();
+          const coords = row.querySelector('.stars-above-coordinates').getBoundingClientRect();
+          return { countryRight: country.right, wrapRight: wrap.right, coordsRight: coords.right, viewport: innerWidth };
+        });
+        assert(obs.countryRight <= obs.wrapRight + 0.5 && obs.coordsRight <= obs.viewport + 0.5,
+          `320px China country label stays unclipped: ${JSON.stringify(obs)}`);
+      }
+      report.checks.push({ case: `${width}px touch lighting color & footer clip`, activeColor, idleColor });
+    } finally { await c.close(); }
+  }
+
+  // 18. Snapped star hover label & constellation preview agree (800x600 Aludra vs Puppis)
+  {
+    const { c, p } = await open({
+      width: 800,
+      height: 600,
+      path: '/stars-above/?skyUtc=2026-01-15T13:00:00Z&bortle=1&facing=south&skydebug=1',
+      liveClock: true,
+      skipSkyWait: true,
+    });
+    try {
+      await p.waitForFunction(() => window.__sky?.rendered?.length > 0);
+      await p.waitForTimeout(750);
+      await p.mouse.move(166, 325);
+      await p.waitForTimeout(300);
+      const hoverState = await p.evaluate(() => ({
+        label: document.querySelector('.look-up-label')?.textContent?.trim() ?? '',
+        constellations: [...document.querySelectorAll('.constellation-preview g')].map(g => g.dataset.constellation),
+      }));
+      assert(hoverState.label.includes('Aludra') && hoverState.constellations.includes('CMa') && !hoverState.constellations.includes('Pup'),
+        `snapped star hover label and constellation preview agree: ${JSON.stringify(hoverState)}`);
+      report.checks.push({ case: 'snapped star label & constellation preview sync', hoverState });
+    } finally { await c.close(); }
+  }
+
+  // 18b. Named star without visible constellation segments (Yed Prior in Oph) suppresses unrelated Serpens preview
+  {
+    const { c, p } = await open({
+      width: 800,
+      height: 600,
+      path: '/stars-above/?skydebug=1&skyUtc=2026-04-11T13:00:00Z&bortle=1&facing=east',
+      liveClock: true,
+      skipSkyWait: true,
+    });
+    try {
+      await p.waitForFunction(() => window.__sky?.rendered?.length > 0);
+      await p.waitForTimeout(750);
+      await p.mouse.move(432, 468);
+      await p.waitForTimeout(300);
+      const hoverState = await p.evaluate(() => ({
+        label: document.querySelector('.look-up-label')?.textContent?.trim() ?? '',
+        constellations: [...document.querySelectorAll('.constellation-preview g')].map(g => g.dataset.constellation),
+      }));
+      assert(hoverState.label.includes('Yed Prior') && !hoverState.constellations.includes('Ser'),
+        `named star without visible constellation segments suppresses unrelated preview: ${JSON.stringify(hoverState)}`);
+      report.checks.push({ case: 'named star suppresses unrelated constellation preview', hoverState });
+    } finally { await c.close(); }
+  }
+
+  // 19. Short-landscape right-panned rare & 3rd-bite toasts clear Back to live, count, flames, Achievements, and North
+  for (const cfg of [
+    { width: 480, height: 320, dx: 30, reduced: false, roll: 0.96, bites: 1, expect: 'Make a Wish at the Marshmallowids' },
+    { width: 480, height: 320, dx: 60, reduced: true, roll: 0.96, bites: 1, expect: 'Make a Wish at the Marshmallowids' },
+    { width: 430, height: 320, dx: 40, reduced: false, roll: 0.96, bites: 1, expect: 'Make a Wish at the Marshmallowids' },
+    { width: 430, height: 320, dx: 100, reduced: true, roll: 0.2, bites: 3, expect: 'A Taste of the Stars' },
+  ]) {
+    const c = await page.context().browser().newContext({
+      viewport: { width: cfg.width, height: cfg.height },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: cfg.reduced ? 'reduce' : 'no-preference',
+      deviceScaleFactor: 1,
+      timezoneId: 'Asia/Shanghai',
+    });
+    await c.addInitScript(roll => {
+      localStorage.setItem('theme-storage', JSON.stringify({ state: { theme: 'dark' }, version: 0 }));
+      Math.random = () => roll;
+    }, cfg.roll);
+    const p = await c.newPage();
+    p.on('pageerror', e => report.errors.push(e.message));
+    await p.goto(`${baseUrl}/stars-above/?skydebug=1&skyUtc=2026-01-15T13%3A00%3A00Z`);
+    await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs');
+    try {
+      await p.mouse.move(100, 100);
+      await p.mouse.down();
+      await p.mouse.move(100 + cfg.dx, 100, { steps: 5 });
+      await p.mouse.up();
+      await p.locator('.campfire-toggle').tap();
+      for (let b = 1; b <= cfg.bites; b++) {
+        await p.waitForSelector('.campfire-marshmallow.m-ready');
+        await p.locator('.campfire-eat').tap();
+        await p.waitForFunction(n => document.querySelector('.campfire-count')?.textContent?.trim() === (n === 1 ? 'Marshmallow 1' : `Marshmallows ${n}`), b);
+      }
+      await p.waitForFunction(expect => {
+        const el = document.querySelector('.campfire-notification');
+        return Boolean(el && el.textContent?.includes(expect) && Number(getComputedStyle(el).opacity) > 0.9);
+      }, cfg.expect, { timeout: 4000 });
+      const info = await p.evaluate(() => {
+        const rect = s => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; };
+        return {
+          toast: rect('.campfire-notification'),
+          sky: rect('.look-up-sky'),
+          count: rect('.campfire-count'),
+          flames: rect('.campfire-flames'),
+          ach: rect('.campfire-log-trigger'),
+          grid: rect('.sky-guides-toggle'),
+          dir: rect('.sky-direction-trigger'),
+          ret: rect('.sky-time-return'),
+        };
+      });
+      assert(info.toast && info.toast.y >= info.sky.y - 0.5 && info.toast.y + info.toast.height <= info.sky.y + info.sky.height + 0.5,
+        `${cfg.width}x${cfg.height} (dx=${cfg.dx}, reduced=${cfg.reduced}, bites=${cfg.bites}) toast stays inside sky: ${JSON.stringify(info)}`);
+      assert(disjoint(info.toast, info.count) && disjoint(info.toast, info.flames) && disjoint(info.toast, info.ach) &&
+        disjoint(info.toast, info.grid) && disjoint(info.toast, info.dir) && (!info.ret || disjoint(info.toast, info.ret)),
+        `${cfg.width}x${cfg.height} (dx=${cfg.dx}, reduced=${cfg.reduced}, bites=${cfg.bites}) toast clears controls: ${JSON.stringify(info)}`);
+      report.checks.push({ case: `${cfg.width}x${cfg.height} dx=${cfg.dx} reduced=${cfg.reduced} bites=${cfg.bites} toast clearance` });
+    } finally { await c.close(); }
+  }
+
+  // 20. Exact sunrise boundary (2026-12-24T22:51:55Z) immediately shows Tonight at 22:00 matching skyStore
+  {
+    const { c, p } = await open({ utc: '2026-12-24T22:51:55Z', theme: 'light' });
+    try {
+      assert(await p.getByRole('button', { name: 'Tonight at 22:00', exact: true }).isVisible(),
+        'sunrise boundary shows Tonight at 22:00 immediately without minute lag');
+      assert(await p.getByRole('button', { name: 'Dim the city', exact: true }).count() === 0,
+        'sunrise boundary does not leave stale unresponsive Dim the city button');
+      report.checks.push({ case: 'exact sunrise boundary footer sync' });
+    } finally { await c.close(); }
+  }
+
+  // 21. Narrow homepage footer (320px/330px/340px/389px default & preview) keeps update date unclipped and Random sky shows Fudan reset label
+  for (const [width, path] of [[320, '/'], [330, '/?skyUtc=2026-01-15T13:00:00Z'], [340, '/'], [389, '/']]) {
+    const { c, p } = await open({ mobile: true, width, height: 812, path, skipSkyWait: true, liveClock: true });
+    try {
+      await p.waitForSelector('.sky-observation');
+      const truncated = await p.locator('.sky-observation').evaluate(el => el.scrollWidth > el.clientWidth + 1);
+      assert(!truncated, `${width}px homepage (${path}) keeps full update date visible without truncation`);
+      if (width === 330) {
+        await p.getByRole('button', { name: 'Random sky', exact: true }).tap();
+        await p.waitForFunction(() => document.querySelector('.sky-controls-primary button')?.textContent?.includes('Fudan sky'));
+      }
+      report.checks.push({ case: `${width}px homepage footer (${path}) date unclipped` });
+    } finally { await c.close(); }
+  }
+
+  // 22. Cold first hold survives asynchronous light-pollution tile arrival
+  {
+    const browserName = page.context().browser().browserType().name();
     const context = await page.context().browser().newContext({
       viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
     });
@@ -186,24 +1024,35 @@ async page => {
       await p.waitForFunction(() => window.__sky?.lightPollution.source === 'fallback');
       const button = p.locator('.sky-time-button');
       const box = await button.boundingBox();
-      const touch = await context.newCDPSession(p);
-      await touch.send('Input.dispatchTouchEvent', {
-        type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
-      });
+      let touch = null;
+      if (browserName === 'chromium') {
+        touch = await context.newCDPSession(p);
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+        });
+      } else {
+        await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await p.mouse.down();
+      }
       await p.waitForFunction(() => document.querySelector('.look-up-sky').hasAttribute('data-time-holding'));
       const response = p.waitForResponse(r => r.url().includes('/light-pollution/tiles/'));
       releaseTile();
       await response;
       await p.waitForFunction(() => Date.parse(document.querySelector('footer time').dateTime) >= Date.parse('2026-11-18T14:02:00Z'));
-      assert(await button.getAttribute('aria-pressed') === 'true', 'the first touch remains held after the pollution tile arrives');
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert(await button.getAttribute('aria-pressed') === 'true', 'the first hold remains held after the pollution tile arrives');
+      if (touch) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else {
+        await p.mouse.up();
+      }
       await p.waitForFunction(() => window.__sky?.lightPollution.source === 'viirs');
       assert(await p.locator('.look-up-sky').getAttribute('data-trails-active') !== null, 'releasing the first hold retains its exposure');
-      report.checks.push({ case: 'cold first touch across a city pollution update' });
+      report.checks.push({ case: 'cold first hold across city pollution tile arrival', browserName });
     } finally {
       releaseTile();
       await context.close();
     }
   }
+
   return report;
 }

@@ -9,9 +9,23 @@
 
 .campfire-log-trigger {
   position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
   cursor: pointer;
   border-radius: 3px;
   transition: color 180ms ease;
+}
+
+.campfire-log-progress {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--neutral-500);
+}
+
+.campfire-log-progress[data-has-unlocks='true'] {
+  color: var(--accent);
+  font-weight: 500;
 }
 
 .campfire-log-trigger::after {

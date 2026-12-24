@@ -141,3 +141,32 @@ test('malformed, old and blocked storage remains usable; valid records round-tri
 test('permanent discoveries award once; the rare wish is selected when its Taste unlocks together',()=>{
  useAchievementStore.setState({record:emptyAchievementRecord(),hydrated:true});assert.deepEqual(useAchievementStore.getState().discover(event(1,'fireball',true)),[wish,taste]);const record=useAchievementStore.getState().record;assert.equal(record.recentId,wish);assert.deepEqual(useAchievementStore.getState().discover(event(2,'fireball',true)),[]);assert.equal(useAchievementStore.getState().record,record);
 });
+test('early starlight guarantee ensures a starlit marshmallow by the third bite without overriding fireballs',()=>{
+ // First two normal → third is guaranteed starlit even on a normal roll.
+ let s=campfireReducer(INITIAL_CAMPFIRE,{type:'toggle'});
+ for(let i=0;i<2;i++){s=campfireReducer(s,{type:'enter'});s=confirm(s,.2);assert.equal(s.completion.outcome,'normal');assert.equal(s.starlightSeen,false);}
+ s=campfireReducer(s,{type:'enter'});s=campfireReducer(s,{type:'roast',roll:.2});assert.equal(s.outcome,'starlit');
+ s=campfireReducer(s,{type:'ready'});s=campfireReducer(s,{type:'eat'});s=campfireReducer(s,{type:'confirm'});assert.equal(s.starlightSeen,true);
+ // Fourth marshmallow returns to normal sampling once starlight has been seen.
+ s=campfireReducer(s,{type:'enter'});s=campfireReducer(s,{type:'roast',roll:.2});assert.equal(s.outcome,'normal');
+
+ // Early starlight on the first bite satisfies the guarantee; third stays normal.
+ let early=campfireReducer(INITIAL_CAMPFIRE,{type:'toggle'});
+ early=campfireReducer(early,{type:'enter'});early=confirm(early,.85);assert.equal(early.starlightSeen,true);
+ early=campfireReducer(early,{type:'enter'});early=confirm(early,.2);
+ early=campfireReducer(early,{type:'enter'});early=campfireReducer(early,{type:'roast',roll:.2});assert.equal(early.outcome,'normal');
+
+ // A natural 3% fireball roll on the third bite is preserved.
+ let rare=campfireReducer(INITIAL_CAMPFIRE,{type:'toggle'});
+ for(let i=0;i<2;i++){rare=campfireReducer(rare,{type:'enter'});rare=confirm(rare,.2);}
+ rare=campfireReducer(rare,{type:'enter'});rare=campfireReducer(rare,{type:'roast',roll:.95});assert.equal(rare.outcome,'fireball');
+
+ // Extinguishing and re-lighting retains starlightSeen; a cancelled meteor (starlight-missed) re-arms guarantee.
+ let missed=campfireReducer(INITIAL_CAMPFIRE,{type:'toggle'});
+ for(let i=0;i<2;i++){missed=campfireReducer(missed,{type:'enter'});missed=confirm(missed,.2);}
+ missed=campfireReducer(missed,{type:'toggle'});missed=campfireReducer(missed,{type:'toggle'});
+ assert.equal(missed.eaten,2);assert.equal(missed.starlightSeen,false);
+ missed=campfireReducer(missed,{type:'enter'});missed=confirm(missed,.2);assert.equal(missed.completion.outcome,'starlit');
+ missed=campfireReducer(missed,{type:'starlight-missed'});assert.equal(missed.starlightSeen,false);
+ missed=campfireReducer(missed,{type:'enter'});missed=campfireReducer(missed,{type:'roast',roll:.2});assert.equal(missed.outcome,'starlit');
+});

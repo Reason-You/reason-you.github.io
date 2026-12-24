@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
-import { Check, ChevronDown, MapPin, School, Shuffle, X } from 'lucide-react';
+import { ChevronDown, Lightbulb, LightbulbOff, MapPin, Moon, School, Shuffle, X } from 'lucide-react';
 import UseMySkyButton from '@/components/ui/UseMySkyButton';
 import { isShanghaiDaylight, useSkyStore } from '@/lib/stores/skyStore';
 import { formatObservationTime, SHANGHAI_TIME_ZONE } from '@/lib/sky/time';
@@ -27,6 +27,7 @@ export function StarsAboveLocationControls() {
   const status = useSkyStore(state => state.status);
   const notice = useSkyStore(state => state.notice);
   const minute = useSkyStore(state => state.snapshotDate === null ? null : Math.floor(state.snapshotDate / 60_000));
+  const isDaylight = useSkyStore(state => state.observer.source === 'default' && state.snapshotDate !== null && isShanghaiDaylight(state.snapshotDate));
   const skyLookMode = useSkyStore(state => state.skyLookMode);
   const setSkyLookMode = useSkyStore(state => state.setSkyLookMode);
   const previewShanghaiTonight = useSkyStore(state => state.previewShanghaiTonight);
@@ -45,12 +46,19 @@ export function StarsAboveLocationControls() {
     text: formatObservationTime(minute * 60_000, timeZone),
     dateTime: new Date(minute * 60_000).toISOString(),
   }, [minute, timeZone]);
-  const daylight = useMemo(() => detailsOpen && isFudan && isShanghaiDaylight(minute === null ? Date.now() : minute * 60_000),
-    [detailsOpen, isFudan, minute]);
+  const showQuickSky = isFudan && minute !== null;
   const closeDetails = () => {
     toggleDetails();
     trigger.current?.focus();
   };
+  const openTonightPreview = () => {
+    previewShanghaiTonight();
+    if (detailsOpen) toggleDetails();
+  };
+  const toggleShanghaiComparison = () => {
+    setSkyLookMode(skyLookMode === 'ideal' ? 'city' : 'ideal');
+  };
+  const lightsOff = skyLookMode === 'ideal';
 
   return (
     <div className="stars-above-location" data-destination-id={destination?.id ?? observer.source}
@@ -59,6 +67,20 @@ export function StarsAboveLocationControls() {
         {time && <time dateTime={time.dateTime} title={timeZone}>{timeLabel}, {time.text}</time>}
       </div>
       <div className="stars-above-source-actions">
+        {showQuickSky && (isDaylight ? (
+          <button type="button" className="stars-above-action stars-above-quick-sky" disabled={busy}
+            onClick={openTonightPreview}>
+            <Moon size={14} aria-hidden="true" />Tonight at 22:00
+          </button>
+        ) : (
+          <button type="button" className="stars-above-action" disabled={busy}
+            aria-pressed={lightsOff}
+            title="What if Shanghai turned off its lights?"
+            onClick={toggleShanghaiComparison}>
+            {lightsOff ? <Lightbulb size={14} aria-hidden="true" /> : <LightbulbOff size={14} aria-hidden="true" />}
+            {lightsOff ? 'City lights on' : 'Dim the city'}
+          </button>
+        ))}
         <button type="button" className="stars-above-action" disabled={busy}
           aria-label={isLocal ? 'Back to Fudan sky' : undefined}
           onClick={() => { if (isLocal) void resetSky(); else void requestMySky(); }}>
@@ -91,22 +113,6 @@ export function StarsAboveLocationControls() {
         </div>
         {!isFudan && <p lang="zh-CN">{chineseName}</p>}
         <p lang="zh-CN">{description}</p>
-        {isFudan && <div className="stars-above-comparison">
-          <h3>What if Shanghai turned off its lights?</h3>
-          <div className="stars-above-segments" role="group" aria-label="Shanghai sky comparison">
-            <button type="button" className="stars-above-action" aria-pressed={skyLookMode === 'city'}
-              onClick={() => setSkyLookMode('city')}>
-              <Check size={14} aria-hidden="true" />City sky
-            </button>
-            <button type="button" className="stars-above-action" aria-pressed={skyLookMode === 'ideal'}
-              disabled={daylight && skyLookMode !== 'ideal'} onClick={() => setSkyLookMode('ideal')}>
-              <Check size={14} aria-hidden="true" />Ideal dark sky
-            </button>
-          </div>
-          {daylight && <button type="button" className="stars-above-action" onClick={previewShanghaiTonight}>
-            Preview tonight at 22:00
-          </button>}
-        </div>}
         {!isFudan && !isLocal && <button type="button" className="stars-above-action stars-above-mobile-reset"
           disabled={busy} onClick={() => void resetSky()}><School size={14} aria-hidden="true" />Back to Fudan sky</button>}
       </section>
@@ -123,6 +129,7 @@ export default function SkyLocationControls({ observation, attribution }: {
   const scrollRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
   const observer = useSkyStore(state => state.observer);
+  const dateOverride = useSkyStore(state => state.dateOverride);
   const destination = useSkyStore(state => state.destination);
   const detailsOpen = useSkyStore(state => state.detailsOpen);
   const toggleDetails = useSkyStore(state => state.toggleDetails);
@@ -179,7 +186,17 @@ export default function SkyLocationControls({ observation, attribution }: {
               aria-controls={isFudan ? detailsId : undefined}
               onClick={() => { if (isFudan) toggleDetails(); else void resetSky(); }}>
               <School size={12} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-              Fudan sky
+              {!isFudan ? 'Fudan sky' : dateOverride !== null ? (
+                <>
+                  <span className="max-[420px]:hidden">Sky preview</span>
+                  <span className="hidden max-[420px]:inline">Preview</span>
+                </>
+              ) : (
+                <>
+                  <span className="max-[420px]:hidden">Live sky at Fudan</span>
+                  <span className="hidden max-[420px]:inline">Fudan sky</span>
+                </>
+              )}
             </button>
           )}
           <UseMySkyButton />

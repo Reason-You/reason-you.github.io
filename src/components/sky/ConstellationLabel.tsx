@@ -9,7 +9,7 @@ import type { RenderedStar } from '@/lib/sky/renderer';
 import type { Camera } from '@/lib/sky/projection';
 import './constellation-label.css';
 
-const OBSTACLES = '.look-up-label, .campfire-art, .campfire-hint, .campfire-count, .campfire-notifications, button:not(.look-up-star-focus), a, input, select, textarea, [role="dialog"]';
+const OBSTACLES = '.look-up-label, .campfire-art, .campfire-hint, .campfire-count, .campfire-notifications, .sky-discovery-hint, button:not(.look-up-star-focus), a, input, select, textarea, [role="dialog"]';
 
 export default function ConstellationLabel({ constellation, segments, anchor, rendered, camera, skyRef, sceneRef }: {
   constellation: typeof CONSTELLATIONS[number];

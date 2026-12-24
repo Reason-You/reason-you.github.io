@@ -17,6 +17,29 @@ interface NavigationProps {
   enableOnePageMode?: boolean;
 }
 
+function StarSparkIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+      className={cn('shrink-0', className)}
+    >
+      <path
+        d="M8 1.4L9.35 6.65L14.6 8L9.35 9.35L8 14.6L6.65 9.35L1.4 8L6.65 6.65L8 1.4Z"
+        fill="currentColor"
+        fillOpacity="0.22"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function NavigationQuery({ onChange }: { onChange: (search: string) => void }) {
   const query = useSearchParams().toString();
   useEffect(() => {
@@ -114,7 +137,7 @@ export default function Navigation({ items, siteTitle, enableOnePageMode }: Navi
 
   return (
     <Disclosure as="nav" className="fixed top-0 left-0 right-0 z-50">
-      {({ open }) => (
+      {({ open, close }) => (
         <>
           <Suspense fallback={null}>
             <NavigationQuery onChange={setSearch} />
@@ -140,6 +163,7 @@ export default function Navigation({ items, siteTitle, enableOnePageMode }: Navi
                 >
                   <Link
                     href={withQuery('/')}
+                    onClick={() => { if (open) close(); }}
                     className="inline-flex items-center"
                   >
                     <Image
@@ -147,7 +171,7 @@ export default function Navigation({ items, siteTitle, enableOnePageMode }: Navi
                       alt={`${siteTitle} logo`}
                       width={320}
                       height={96}
-                      className="h-12 w-auto lg:h-14"
+                      className="h-9 max-[374px]:h-8 sm:h-12 w-auto lg:h-14"
                       priority
                     />
                   </Link>
@@ -181,7 +205,10 @@ export default function Navigation({ items, siteTitle, enableOnePageMode }: Navi
                                   : 'text-neutral-600'
                             )}
                           >
-                            <span className="relative z-10">{item.title}</span>
+                            <span className="relative z-10 inline-flex items-center gap-1.5">
+                              {item.href === '/stars-above' && <StarSparkIcon className="text-accent" />}
+                              {item.title}
+                            </span>
                             {showIndicator && (
                               <motion.div
                                 layoutId="navIndicator"
@@ -209,8 +236,22 @@ export default function Navigation({ items, siteTitle, enableOnePageMode }: Navi
                   </div>
                 </div>
 
-                {/* Mobile menu button and theme toggle */}
-                <div className="lg:hidden flex items-center space-x-2">
+                {/* Mobile direct sky shortcut, theme toggle, and menu button */}
+                <div className="lg:hidden flex items-center space-x-1.5 sm:space-x-2">
+                  <Link
+                    href={withQuery('/stars-above')}
+                    prefetch={true}
+                    onClick={() => { if (open) close(); }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 min-h-10 px-2 max-[374px]:px-1 rounded text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2',
+                      pathname.startsWith('/stars-above')
+                        ? 'text-accent'
+                        : 'text-primary hover:text-accent'
+                    )}
+                  >
+                    <StarSparkIcon className="text-accent" />
+                    <span>Stars Above</span>
+                  </Link>
                   <ThemeToggle />
                   <Disclosure.Button className="inline-flex items-center justify-center p-2 rounded-md text-neutral-600 hover:text-primary hover:bg-neutral-100 dark:hover:bg-neutral-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent transition-colors duration-200">
                     <span className="sr-only">Open main menu</span>
@@ -274,7 +315,10 @@ export default function Navigation({ items, siteTitle, enableOnePageMode }: Navi
                                 : 'text-neutral-600 hover:text-primary hover:bg-neutral-50'
                             )}
                           >
-                            {item.title}
+                            <span className="inline-flex items-center gap-2">
+                              {item.href === '/stars-above' && <StarSparkIcon className="text-accent" />}
+                              {item.title}
+                            </span>
                           </Disclosure.Button>
                         </motion.div>
                       );

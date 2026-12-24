@@ -1,26 +1,72 @@
 'use client';
 
-import { Suspense, type ReactNode } from 'react';
+import { Suspense, type MouseEvent, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
+import { markCampfireArrival } from '@/lib/sky/entry-intent';
+
+function handleMarshmallowInviteClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+    }
+    markCampfireArrival();
+}
 
 interface AboutProps {
     content: string;
     title?: string;
 }
 
-const marshmallowLinkClassName = 'marshmallow-link rounded focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
+const marshmallowLinkClassName = 'marshmallow-link group focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
+
+function CampfireInviteMark() {
+    return (
+        <span className="marshmallow-link-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" focusable="false">
+                <path
+                    d="M12 3.5C10.9 6.3 8.2 7.8 8.2 11.2C8.2 13.5 9.9 15.2 12 15.2C14.1 15.2 15.8 13.5 15.8 11.2C15.8 9.2 14.6 7.8 13.6 6.7C13.3 8.1 12.6 8.8 12.1 9.1C12.5 7.2 12.4 5.2 12 3.5Z"
+                    fill="currentColor"
+                    fillOpacity="0.18"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinejoin="round"
+                />
+                <path
+                    d="M5.5 19.2L18.5 16.3M5.5 16.3L18.5 19.2"
+                    stroke="currentColor"
+                    strokeWidth="1.45"
+                    strokeLinecap="round"
+                />
+            </svg>
+        </span>
+    );
+}
 
 function MarshmallowLinkContent({ children }: { children: ReactNode }) {
-    return <>{children}{'\u2060'}<span aria-hidden="true" className="marshmallow-link-arrow">↗</span></>;
+    return (
+        <>
+            <CampfireInviteMark />
+            <span className="marshmallow-link-title">
+                {children}
+                <span aria-hidden="true" className="marshmallow-link-arrow">→</span>
+            </span>
+        </>
+    );
 }
 
 function MarshmallowLink({ children }: { children: ReactNode }) {
-    const query = useSearchParams().toString();
+    const searchParams = useSearchParams();
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('facing');
+    const query = params.toString();
     return (
-        <Link href={`/stars-above${query ? `?${query}` : ''}`} className={marshmallowLinkClassName}>
+        <Link
+            href={`/stars-above${query ? `?${query}` : ''}`}
+            className={marshmallowLinkClassName}
+            onClick={handleMarshmallowInviteClick}
+        >
             <MarshmallowLinkContent>{children}</MarshmallowLinkContent>
         </Link>
     );
@@ -46,7 +92,7 @@ export default function About({ content, title = 'About' }: AboutProps) {
                         li: ({ children }) => <li className="mb-1">{children}</li>,
                         a: ({ ...props }) => props.href === '/stars-above' ? (
                             <Suspense fallback={
-                                <Link href="/stars-above" className={marshmallowLinkClassName}>
+                                <Link href="/stars-above" className={marshmallowLinkClassName} onClick={handleMarshmallowInviteClick}>
                                     <MarshmallowLinkContent>{props.children}</MarshmallowLinkContent>
                                 </Link>
                             }>

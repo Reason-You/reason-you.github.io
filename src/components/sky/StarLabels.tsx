@@ -6,7 +6,7 @@ import { positionStarLabel, positionStarLabels, type InteractiveStar, type StarL
 import type { Camera } from '@/lib/sky/projection';
 import type { LabelRect } from '@/lib/sky/constellation-label';
 
-const OBSTACLES = '.campfire-art, .campfire-hint, .campfire-count, .campfire-notifications, button:not(.look-up-star-focus), a, input, select, textarea, [role="dialog"]';
+const OBSTACLES = '.campfire-art, .campfire-hint, .campfire-count, .campfire-notifications, .sky-discovery-hint, button:not(.look-up-star-focus), a, input, select, textarea, [role="dialog"]';
 
 export default function StarLabels({ stars, camera, skyRef, sceneRef }: {
   stars: readonly InteractiveStar[];

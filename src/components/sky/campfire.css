@@ -1,7 +1,7 @@
 .campfire-notifications {
   position: absolute;
   left: 50%;
-  bottom: 138px;
+  bottom: min(138px, max(12px, calc(100% - 64px)));
   width: min(480px, calc(100% - 40px));
   transform: translateX(-50%);
   z-index: 35;
@@ -23,6 +23,39 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
   color: var(--primary);
 }
 
+.campfire-notifications[data-align='right'] .campfire-notification-caption,
+.campfire-notifications[data-align='left'] .campfire-notification-caption {
+  font-size: 9px;
+  line-height: 1.15;
+  margin-bottom: 1px;
+}
+
+.campfire-notifications[data-align='right'] .campfire-notification-name,
+.campfire-notifications[data-align='left'] .campfire-notification-name {
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.15;
+}
+
+.campfire-notifications[data-align='right'] .campfire-notification-name > span,
+.campfire-notifications[data-align='left'] .campfire-notification-name > span {
+  min-width: 0;
+}
+
+.campfire-notifications[data-align='right'] .campfire-notification-name .achievement-icon,
+.campfire-notifications[data-align='left'] .campfire-notification-name .achievement-icon {
+  width: 10px;
+  height: 10px;
+}
+
+.campfire-notifications[data-align='right'] .campfire-notification-name {
+  justify-content: flex-end;
+}
+
+.campfire-notifications[data-align='left'] .campfire-notification-name {
+  justify-content: flex-start;
+}
+
 .campfire-marshmallow-burnt { transition: opacity 400ms ease; }
 .campfire-marshmallow[data-burnt='true'].m-ready .campfire-marshmallow-burnt,
 .campfire-marshmallow[data-burnt='true'].m-eating .campfire-marshmallow-burnt { opacity: 0.65; }
@@ -34,7 +67,7 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
   20% { opacity: 0.16; }
   100% { opacity: 0; transform: translateY(-4px); }
 }
-@media (max-width: 639px) { .campfire-notifications { bottom: 120px; } }
+@media (max-width: 639px) { .campfire-notifications { bottom: min(162px, max(12px, calc(100% - 64px))); } }
 @media (prefers-reduced-motion: reduce) {
   .campfire-marshmallow[data-burnt='true'].m-ready .campfire-marshmallow-smoke { animation: none; }
   .campfire-marshmallow-burnt { transition: none; }
@@ -51,6 +84,13 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
 
 .campfire-discovery-hint {
   transform: translate(-50%, -100%);
+}
+
+.campfire-hint-shield {
+  position: absolute;
+  z-index: 46;
+  pointer-events: auto;
+  background: transparent;
 }
 
 .campfire-decoration {
@@ -172,6 +212,7 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
   stroke-width: 1.5px;
   filter: drop-shadow(0 0 2px rgba(255, 239, 188, 0.95))
     drop-shadow(0 0 6px rgba(247, 196, 120, 0.85));
+  animation: marshmallow-first-glow 2.4s ease-in-out infinite;
 }
 
 .campfire-world[data-interactive='true']:has(.campfire-toggle:focus-visible, .campfire-toggle:active) .campfire-log-highlight {
@@ -328,10 +369,10 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
    Shifted right of centre so the flame itself stays a clean extinguish tap. */
 .campfire-eat {
   position: absolute;
-  left: calc(50% + 24px);
-  bottom: 18px;
-  width: 80px;
-  height: 68px;
+  left: calc(50% + 36px);
+  bottom: 20px;
+  width: 68px;
+  height: 64px;
   transform: translateX(-50%);
   z-index: 40;
   border: 0;
@@ -343,21 +384,38 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
   pointer-events: auto;
 }
 
+.campfire-eat-shield {
+  cursor: default;
+}
+
 .campfire-eat:focus-visible {
   outline: 1px solid var(--neutral-500);
   outline-offset: 3px;
 }
 
-/* A quiet tally of the visit, resting beside the logs. */
+/* A quiet tally of the visit, resting beside the logs (above the campfire on mobile to clear bottom controls). */
 .campfire-count {
   position: absolute;
   right: calc(50% + 78px);
   bottom: 12px;
   font-size: 11px;
   letter-spacing: 0.02em;
-  color: rgba(163, 141, 122, 0.9);
+  color: #73532d;
   white-space: nowrap;
   animation: campfire-count-in 400ms ease-out both;
+}
+
+html.dark .campfire-count {
+  color: rgba(214, 178, 139, 0.92);
+}
+
+@media (max-width: 639px) and (min-height: 480px) {
+  .campfire-count {
+    right: auto;
+    left: 50%;
+    bottom: calc(100% + 2px);
+    transform: translateX(-50%);
+  }
 }
 
 @keyframes campfire-count-in {
@@ -422,29 +480,63 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
   100% { transform: translate(var(--ember-drift), var(--ember-rise)); opacity: 0; }
 }
 
+.campfire-coals {
+  opacity: 0.25;
+  transition: opacity 280ms ease;
+}
+
+.campfire-world[data-interactive='true'] .campfire-decoration[data-fire-on='false'] .campfire-coals {
+  opacity: 0.72;
+  filter: drop-shadow(0 0 2.5px rgba(224, 154, 91, 0.7));
+  animation: campfire-coals-breathe 3.8s ease-in-out infinite;
+}
+
+.campfire-world[data-interactive='true'] .campfire-decoration[data-fire-on='true'] .campfire-coals {
+  opacity: 0.35;
+}
+
 .campfire-hint {
   position: absolute;
   left: 50%;
-  bottom: -8px;
-  width: 150px;
-  height: 52px;
+  bottom: -10px;
+  width: 164px;
+  height: 58px;
   transform: translateX(-50%);
   background: radial-gradient(ellipse at 50% 78%,
-    rgba(196, 138, 88, 0.11) 0%,
-    rgba(170, 120, 80, 0.05) 38%,
-    rgba(170, 120, 80, 0) 72%);
+    rgba(214, 146, 84, 0.22) 0%,
+    rgba(182, 122, 72, 0.1) 40%,
+    rgba(170, 120, 80, 0) 74%);
   opacity: 0;
   transition: opacity 250ms ease;
 }
 
 .campfire-world[data-interactive='true'] .campfire-decoration[data-fire-on='false'] .campfire-hint {
-  opacity: 0.75;
+  opacity: 0.85;
+  animation: campfire-coals-breathe 3.8s ease-in-out infinite;
 }
 
 /* The woodpile brightens when its hit area is explored. */
 .campfire-world[data-interactive='true']:has(.campfire-toggle:hover) .campfire-hint,
 .campfire-world[data-interactive='true']:has(.campfire-toggle:focus-visible) .campfire-hint {
   opacity: 1;
+}
+
+@keyframes campfire-coals-breathe {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 0.96; }
+}
+
+@keyframes marshmallow-first-glow {
+  0%, 100% {
+    opacity: 0.88;
+    filter: drop-shadow(0 0 2px rgba(255, 239, 188, 0.85))
+      drop-shadow(0 0 5px rgba(247, 196, 120, 0.65));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 3px rgba(255, 245, 208, 1))
+      drop-shadow(0 0 9px rgba(247, 196, 120, 0.95));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -468,6 +560,16 @@ html.dark .campfire-notifications { color: var(--neutral-500); }
   .campfire-decoration[data-fire-on='true'] .campfire-glow-breathe,
   .campfire-decoration[data-fire-on='true'] .campfire-flame-breathe,
   .campfire-decoration[data-fire-on='true'] .campfire-flame-tip,
+  .campfire-world[data-interactive='true'] .campfire-decoration[data-fire-on='false'] .campfire-coals,
+  .campfire-world[data-interactive='true'] .campfire-decoration[data-fire-on='false'] .campfire-hint,
+  .campfire-world[data-interactive='true'] .campfire-marshmallow[data-first='true'].m-ready .campfire-marshmallow-highlight,
+  .campfire-marshmallow.m-entering svg,
+  .campfire-marshmallow.m-eating svg,
+  .campfire-marshmallow.m-roasting .campfire-marshmallow-body,
+  .campfire-marshmallow.m-roasting .campfire-marshmallow-cream,
+  .campfire-marshmallow.m-roasting .campfire-marshmallow-caramel,
+  .campfire-marshmallow.m-ready .campfire-marshmallow-body,
+  .campfire-marshmallow.m-eating .campfire-marshmallow-body,
   .campfire-ember,
   .campfire-count {
     animation: none;

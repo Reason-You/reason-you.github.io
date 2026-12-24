@@ -1,16 +1,19 @@
 'use client';
 
+import { useRef, type CSSProperties } from 'react';
 import { FastForward, RotateCcw } from 'lucide-react';
+import { SPEED_MAX, SPEED_START } from '@/lib/sky/star-trails';
 import { SkyHint, useSkyHints } from './SkyHints';
 
 interface TrailControlsProps {
   holding: boolean;
+  coasting: boolean;
   speed: number | null;
   offsetLabel: string | null;
   reduced: boolean;
   preview?: boolean;
   onHoldStart: () => boolean;
-  onHoldEnd: () => void;
+  onHoldEnd: (allowCoast: boolean) => void;
   onReturnNow: () => void;
   onBackToLive: () => void;
 }
@@ -19,14 +22,20 @@ function speedText(speed: number): string {
   return `${Math.round(speed / 10) * 10}`;
 }
 
+function speedProgress(speed: number | null): number {
+  if (!speed || speed <= SPEED_START) return 0.08;
+  const ratio = Math.log2(Math.min(SPEED_MAX, speed) / SPEED_START) / Math.log2(SPEED_MAX / SPEED_START);
+  return Math.max(0.08, Math.min(1, ratio));
+}
+
 /**
- * Time-travel controls for the Look Up sky: hold the play button to
- * fast-forward (the longer the hold, the faster time runs), release to resume
- * at 1x. When the sky rests at a future moment, a "now" button returns it to
- * the present. Enter and Space use the same hold-to-accelerate speed curve.
+ * Time-travel controls for the Look Up sky: tap at night for a smooth star-trail
+ * preview, or hold to fast-forward continuously across hours and twilight.
+ * Enter and Space follow the same curve; screen-reader clicks trigger a short night preview.
  */
 export default function TrailControls({
   holding,
+  coasting,
   speed,
   offsetLabel,
   reduced,
@@ -37,7 +46,9 @@ export default function TrailControls({
   onBackToLive,
 }: TrailControlsProps) {
   const { touch, canStartTrails, trailStarted } = useSkyHints();
+  const suppressGestureRef = useRef<'pointer' | 'Enter' | ' ' | null>(null);
   const resetLabel = preview ? 'Reset preview' : 'Back to now';
+  const active = holding || coasting;
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
   const start = () => {
     if (holding || !canStartTrails) return;
@@ -47,6 +58,7 @@ export default function TrailControls({
   return (
     <div
       className="sky-time-travel"
+      data-reduced={reduced ? '' : undefined}
       onPointerDown={stop}
       onPointerUp={stop}
       onPointerMove={stop}
@@ -55,40 +67,96 @@ export default function TrailControls({
     >
       <button
         type="button"
-        className={`sky-tool-button sky-time-button${holding ? ' is-holding' : ''}`}
+        className={`sky-tool-button sky-time-button${holding ? ' is-holding' : ''}${coasting ? ' is-coasting' : ''}`}
+        style={active ? ({ '--trail-progress': `${speedProgress(speed)}` } as CSSProperties) : undefined}
         aria-pressed={reduced ? undefined : holding}
-        aria-label={reduced ? undefined : 'Hold for trails. Hold to fast-forward the sky.'}
-        onClick={reduced ? start : undefined}
+        aria-label={reduced ? undefined : 'Star trails. Tap at night for a short exposure, or hold to fast-forward the sky.'}
+        onClick={event => {
+          if (suppressGestureRef.current !== null) {
+            suppressGestureRef.current = null;
+            return;
+          }
+          if (reduced) {
+            start();
+            return;
+          }
+          // Support assistive-technology virtual clicks that bypass pointer/key hold events.
+          if (event.detail === 0 && !holding && !coasting && canStartTrails) {
+            if (onHoldStart()) {
+              trailStarted(false);
+              onHoldEnd(true);
+            }
+          }
+        }}
         onPointerDown={event => {
-          if (reduced) return;
           if (event.button !== 0 || !event.isPrimary) return;
+          if (reduced) {
+            suppressGestureRef.current = null;
+            return;
+          }
+          suppressGestureRef.current = 'pointer';
           event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
           start();
         }}
-        onPointerUp={event => { if (event.button === 0 && event.isPrimary && holding) onHoldEnd(); }}
-        onPointerCancel={event => { if (event.isPrimary && holding) onHoldEnd(); }}
-        onLostPointerCapture={() => { if (holding) onHoldEnd(); }}
-        onBlur={() => { if (holding) onHoldEnd(); }}
+        onPointerUp={event => {
+          if (event.button !== 0 || !event.isPrimary) return;
+          if (holding) onHoldEnd(true);
+        }}
+        onPointerCancel={event => {
+          if (!event.isPrimary) return;
+          if (suppressGestureRef.current === 'pointer') suppressGestureRef.current = null;
+          if (holding) onHoldEnd(false);
+        }}
+        onLostPointerCapture={() => { if (holding) onHoldEnd(false); }}
+        onBlur={() => {
+          suppressGestureRef.current = null;
+          if (holding) onHoldEnd(false);
+        }}
         onKeyDown={event => {
-          if (reduced || (event.key !== 'Enter' && event.key !== ' ')) return;
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          // Preserve suppression across OS key-repeat events if reduced motion turned on mid-hold.
+          if (suppressGestureRef.current === event.key && event.repeat) {
+            event.preventDefault();
+            return;
+          }
+          if (reduced) {
+            if (event.repeat) {
+              event.preventDefault();
+              return;
+            }
+            suppressGestureRef.current = null;
+            return;
+          }
           event.preventDefault();
           if (event.repeat || holding) return;
+          suppressGestureRef.current = event.key;
           start();
         }}
         onKeyUp={event => {
-          if (reduced || (event.key !== 'Enter' && event.key !== ' ')) return;
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          if (suppressGestureRef.current === event.key) {
+            event.preventDefault();
+            suppressGestureRef.current = null;
+            if (holding) onHoldEnd(true);
+            return;
+          }
+          if (reduced) return;
           event.preventDefault();
-          if (holding) onHoldEnd();
+          if (holding) onHoldEnd(true);
         }}
       >
-        <FastForward size={16} aria-hidden="true" />
-        <span>{reduced ? 'Show 1 hour of trails' : holding && speed ? `${speedText(speed)}×` : 'Hold for trails'}</span>
+        <FastForward size={16} aria-hidden="true" className="sky-time-icon" />
+        <span>{reduced ? 'Show 1 hour of trails' : active && speed ? `${speedText(speed)}×` : 'Star trails'}</span>
+        {!reduced && active && <span className="sky-time-charge" aria-hidden="true" />}
       </button>
       <SkyHint kind="trails" className="sky-discovery-hint--trails">
-        {reduced ? `${touch ? 'Tap' : 'Click'} for trails` : 'Hold for trails'}
+        {reduced ? `${touch ? 'Tap' : 'Click'} for trails` : 'Which star barely moves?'}
       </SkyHint>
-      {!holding && (offsetLabel || preview) && (
+      <SkyHint kind="holdMore" className="sky-discovery-hint--trails">
+        Hold to keep going
+      </SkyHint>
+      {!active && (offsetLabel || preview) && (
         <div className="sky-time-offset">
           {offsetLabel && <span className="sky-time-pill" role="status">{offsetLabel}</span>}
           <button type="button" className="sky-tool-button sky-time-return" onClick={offsetLabel ? onReturnNow : onBackToLive}>

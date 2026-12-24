@@ -8,6 +8,7 @@ import { LOOK_UP_DEFAULT_ALTITUDE } from './ground';
 const DEG = Math.PI / 180;
 export const LOOK_UP_VERTICAL_FOV = 75;
 export const LOOK_UP_HIT_RADIUS = { mouse: 16, touch: 28 } as const;
+export const LOOK_UP_NAMED_SNAP_RADIUS = { mouse: 8, touch: 16 } as const;
 
 export const SKY_DIRECTIONS = {
   south: { name: 'South', azimuth: 180, next: 'west' },
@@ -96,6 +97,28 @@ export function hitTestStar<T extends RenderedStar>(
     }
   }
   return closest;
+}
+
+/**
+ * Prefer a verified named star when the pointer lands inside its tight snap
+ * radius, preventing adjacent unnamed faint stars from swallowing bright-star taps,
+ * while still leaving taps on isolated unnamed stars silent.
+ */
+export function hitTestNamedStar(
+  namedStars: readonly InteractiveStar[],
+  allStars: readonly RenderedStar[],
+  x: number,
+  y: number,
+  radius: number,
+  snapRadius: number,
+): InteractiveStar | null {
+  const nearestNamed = hitTestStar(namedStars, x, y, radius);
+  if (!nearestNamed) return null;
+  if (Math.hypot(nearestNamed.point.x - x, nearestNamed.point.y - y) <= snapRadius) {
+    return nearestNamed;
+  }
+  const nearestAny = hitTestStar(allStars, x, y, radius);
+  return nearestAny?.star.id === nearestNamed.star.id ? nearestNamed : null;
 }
 
 /** Pinned names accumulate: a click toggles one star; the sky update keeps only visible stars. */

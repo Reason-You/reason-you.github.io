@@ -17,18 +17,21 @@ import type { LightPollution } from '@/lib/sky/lightPollution';
 import { createCamera, projectSkyDirection, unprojectSkyPoint, type Camera, type SkyDirectionVector } from '@/lib/sky/projection';
 import { drawSky, projectSkyStars, trailHeadPoint, type RenderedStar } from '@/lib/sky/renderer';
 import { MOBILE_BREAKPOINT_PX, SKY_CENTER_Y, SKY_UPDATE_INTERVAL_MS, SKY_VIEW } from '@/lib/sky/constants';
-import { SPEED_START, SPEED_MAX, TRAIL_HOLD_MS, TRAIL_FADE_MS, TrailBuffer, cameraAtOffset, formatOffset, snapshotAtOffset, speedMultiplier, virtualElapsedMs, zenithAtOffset } from '@/lib/sky/star-trails';
+import {
+  NIGHT_DEMO_HOLD_MS, NIGHT_TAP_THRESHOLD_MS, SPEED_START, SPEED_MAX, TRAIL_HOLD_MS, TRAIL_FADE_MS,
+  TrailBuffer, cameraAtOffset, formatOffset, snapshotAtOffset, speedMultiplier, virtualElapsedMs, zenithAtOffset,
+} from '@/lib/sky/star-trails';
 import TrailControls from './TrailControls';
 import SkyGuides from './SkyGuides';
 import SkyViewControls from './SkyViewControls';
-import { SkyHintsProvider } from './SkyHints';
+import { SkyHintsProvider, useSkyHints } from './SkyHints';
 import { drawSkyGuides } from '@/lib/sky/guides';
 import { horizonScreenY, projectCampfire } from '@/lib/sky/ground';
 import { drawGround } from '@/lib/sky/ground-renderer';
 import { constellationHitTargets, readConstellationPreview } from '@/lib/sky/constellations';
 import {
-  createLookUpCamera, directionName, dragSkyView, hitTestStar, interactiveStars, LOOK_UP_HIT_RADIUS,
-  type InteractiveStar, type SkyView,
+  createLookUpCamera, directionName, dragSkyView, hitTestNamedStar, hitTestStar, interactiveStars,
+  LOOK_UP_HIT_RADIUS, LOOK_UP_NAMED_SNAP_RADIUS, type InteractiveStar, type SkyView,
 } from '@/lib/sky/look-up';
 
 interface SkyFrame {
@@ -48,6 +51,16 @@ interface RetainedTrailFrame {
   camera: Camera;
   isDark: boolean;
   maxMagnitude: number;
+}
+
+function SkyHintActionsBridge({
+  actionsRef,
+}: {
+  actionsRef: { current: { trailDemoCompleted: (night: boolean) => void; exploreCompleted: () => void } };
+}) {
+  const { trailDemoCompleted, exploreCompleted } = useSkyHints();
+  actionsRef.current = { trailDemoCompleted, exploreCompleted };
+  return null;
 }
 
 export default function LookUpSky() {
@@ -85,10 +98,16 @@ export default function LookUpSky() {
   const cityLimit = useSkyStore(state => state.skyLookMode === 'ideal' ? state.pollution.limitingMagnitude : undefined);
   const pollutionRef = useRef(pollution);
   const dateOverride = useSkyStore((state) => state.dateOverride);
+  const detailsOpen = useSkyStore((state) => state.detailsOpen);
   const backToLive = useSkyStore(state => state.backToLive);
   const setSnapshotDate = useSkyStore((state) => state.setSnapshotDate);
   const [frame, setFrame] = useState<SkyFrame | null>(null);
   const [guidesOpen, setGuidesOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const hintActionsRef = useRef<{ trailDemoCompleted: (night: boolean) => void; exploreCompleted: () => void }>({
+    trailDemoCompleted: () => {},
+    exploreCompleted: () => {},
+  });
   const guidesOpenRef = useRef(false);
   const guidesCanvasRef = useRef<HTMLCanvasElement>(null);
   const guideFrameRef = useRef<{
@@ -179,8 +198,12 @@ export default function LookUpSky() {
   const redrawStarsRef = useRef<() => void>(() => {});
   const holdRef = useRef<{
     active: boolean;
+    coasting: boolean;
+    resumedFromCoast: boolean;
     raf: number;
     startTs: number;
+    pressedAtStart: number;
+    coastEndElapsedMs: number;
     wallPress: number;
     offsetAtStart: number;
     snapshotDate0: number;
@@ -190,12 +213,15 @@ export default function LookUpSky() {
     lastShownTs: number;
     onVisibilityChange: (() => void) | null;
   }>({
-    active: false, raf: 0, startTs: 0, wallPress: 0, offsetAtStart: 0, snapshotDate0: 0,
+    active: false, coasting: false, resumedFromCoast: false, raf: 0, startTs: 0, pressedAtStart: 0, coastEndElapsedMs: 0,
+    wallPress: 0, offsetAtStart: 0, snapshotDate0: 0,
     headBlendAtStart: 0, positionBlendAtStart: 0,
     lastShown: -1, lastShownTs: 0, onVisibilityChange: null,
   });
-  const [timeTravel, setTimeTravel] = useState<{ holding: boolean; speed: number | null; offsetLabel: string | null }>({
-    holding: false, speed: null, offsetLabel: null,
+  const [timeTravel, setTimeTravel] = useState<{
+    holding: boolean; coasting: boolean; speed: number | null; offsetLabel: string | null;
+  }>({
+    holding: false, coasting: false, speed: null, offsetLabel: null,
   });
   const [trailsActive, setTrailsActive] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -423,16 +449,19 @@ export default function LookUpSky() {
     const hold = holdRef.current;
     cancelAnimationFrame(hold.raf);
     hold.active = false;
+    hold.coasting = false;
+    hold.resumedFromCoast = false;
+    hold.coastEndElapsedMs = 0;
     if (hold.onVisibilityChange) {
       document.removeEventListener('visibilitychange', hold.onVisibilityChange);
       hold.onVisibilityChange = null;
     }
   }, []);
 
-  const endHold = useCallback(() => {
+  const settleHold = useCallback((elapsedHoldMs: number, demoCompleted = false) => {
     const hold = holdRef.current;
     if (!hold.active) return;
-    const virtualMs = virtualElapsedMs(performance.now() - hold.startTs);
+    const virtualMs = virtualElapsedMs(Math.max(0, elapsedHoldMs));
     const rendered = drawExposureFrame(virtualMs);
     stopHold();
     const offsetMs = hold.wallPress + hold.offsetAtStart + virtualMs - (dateOverride ?? Date.now());
@@ -442,11 +471,34 @@ export default function LookUpSky() {
     settleExposure(rendered ?? []);
     setTimeTravel({
       holding: false,
+      coasting: false,
       speed: null,
       offsetLabel: offsetMs ? formatOffset(offsetMs) : null,
     });
     fadeTrails();
+    if (demoCompleted) hintActionsRef.current.trailDemoCompleted(true);
   }, [dateOverride, drawExposureFrame, fadeTrails, settleExposure, stopHold]);
+
+  const endHold = useCallback((allowCoast = false) => {
+    const hold = holdRef.current;
+    if (!hold.active) return;
+    const now = performance.now();
+    const elapsed = Math.max(0, now - hold.startTs);
+    const pressDuration = Math.max(0, now - hold.pressedAtStart);
+    const currentSnapshot = snapshotRef.current;
+    const liveSunAlt = currentSnapshot
+      ? solarSkyState(new Date(hold.wallPress + hold.offsetAtStart + virtualElapsedMs(elapsed)), currentSnapshot.observer).sunAltitude
+      : 0;
+    const isNight = liveSunAlt <= -12;
+    if (allowCoast && !hold.coasting && !hold.resumedFromCoast && !reducedRef.current && isNight &&
+        pressDuration < NIGHT_TAP_THRESHOLD_MS && elapsed < NIGHT_DEMO_HOLD_MS) {
+      hold.coasting = true;
+      hold.coastEndElapsedMs = NIGHT_DEMO_HOLD_MS;
+      setTimeTravel(state => ({ ...state, holding: false, coasting: true }));
+      return;
+    }
+    settleHold(elapsed, false);
+  }, [settleHold]);
 
   const finishHoldForLightingChange = useCallback(() => {
     const hold = holdRef.current;
@@ -456,7 +508,7 @@ export default function LookUpSky() {
     const offsetMs = timestamp - (dateOverride ?? Date.now());
     stopHold();
     setSnapshotDate(timestamp, offsetMs);
-    setTimeTravel({ holding: false, speed: null, offsetLabel: offsetMs ? formatOffset(offsetMs) : null });
+    setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: offsetMs ? formatOffset(offsetMs) : null });
   }, [dateOverride, setSnapshotDate, stopHold]);
 
   // Reduced motion: one static, pre-computed hour of trails; a fade is the only motion.
@@ -483,23 +535,38 @@ export default function LookUpSky() {
     const offsetMs = base.date.getTime() + totalMs - (dateOverride ?? Date.now());
     useSkyStore.getState().setTimeOffset(offsetMs);
     settleExposure([]);
-    setTimeTravel({ holding: false, speed: null, offsetLabel: formatOffset(offsetMs) });
+    setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: formatOffset(offsetMs) });
     fadeTrails();
   }, [clearTrails, dateOverride, fadeTrails, settleExposure]);
 
   const startHold = useCallback((): boolean => {
     const hold = holdRef.current;
-    if (hold.active || draggingRef.current || skyPreparationRef.current) return false;
-    const trail = trailCanvasRef.current;
-    const trailCtx = trail?.getContext('2d');
-    if (!trail || !trailCtx || !snapshotRef.current || !baseCameraRef.current) return false;
+    if (draggingRef.current || skyPreparationRef.current) return false;
     if (reducedRef.current) {
+      if (hold.active) endHold(false);
       staticExposure();
       return true;
     }
+    // Seamlessly take over an active night coast without clearing or restarting trails.
+    if (hold.active && hold.coasting) {
+      hold.coasting = false;
+      hold.resumedFromCoast = true;
+      hold.coastEndElapsedMs = 0;
+      hold.pressedAtStart = performance.now();
+      setTimeTravel(state => ({ ...state, holding: true, coasting: false }));
+      return true;
+    }
+    if (hold.active) return false;
+    const trail = trailCanvasRef.current;
+    const trailCtx = trail?.getContext('2d');
+    if (!trail || !trailCtx || !snapshotRef.current || !baseCameraRef.current) return false;
     cancelAnimationFrame(hold.raf);
     hold.active = true;
+    hold.coasting = false;
+    hold.resumedFromCoast = false;
+    hold.coastEndElapsedMs = 0;
     hold.startTs = performance.now();
+    hold.pressedAtStart = hold.startTs;
     hold.wallPress = dateOverride ?? Date.now();
     hold.offsetAtStart = useSkyStore.getState().timeOffsetMs;
     hold.snapshotDate0 = snapshotRef.current.date.getTime();
@@ -517,17 +584,25 @@ export default function LookUpSky() {
     trailHeadPositionsRef.current = headPositions;
     trailHeadDirectionsRef.current = headDirections;
     clearPinned();
+    starsRef.current = [];
+    visibleStarsRef.current = [];
+    previewStarsRef.current = [];
     setHoveredId(null);
     setHoveredPreviewId(null);
     setFrame(null);
-    setTimeTravel({ holding: true, speed: SPEED_START, offsetLabel: null });
+    setTimeTravel({ holding: true, coasting: false, speed: SPEED_START, offsetLabel: null });
     const step = (ts: number) => {
       const current = holdRef.current;
       if (!current.active) return;
-      drawExposureFrame(virtualElapsedMs(ts - current.startTs));
+      const elapsed = Math.max(0, ts - current.startTs);
+      if (current.coasting && elapsed >= current.coastEndElapsedMs) {
+        settleHold(current.coastEndElapsedMs, true);
+        return;
+      }
+      drawExposureFrame(virtualElapsedMs(elapsed));
       if (ts - current.lastShownTs >= 120) {
         current.lastShownTs = ts;
-        const multiplier = speedMultiplier(ts - current.startTs);
+        const multiplier = speedMultiplier(elapsed);
         const shown = Math.min(SPEED_MAX, Math.round(multiplier / 10) * 10);
         if (shown !== current.lastShown) {
           current.lastShown = shown;
@@ -537,17 +612,17 @@ export default function LookUpSky() {
       current.raf = requestAnimationFrame(step);
     };
     hold.raf = requestAnimationFrame(step);
-    hold.onVisibilityChange = () => { if (document.hidden) endHold(); };
+    hold.onVisibilityChange = () => { if (document.hidden) endHold(false); };
     document.addEventListener('visibilitychange', hold.onVisibilityChange);
     return true;
-  }, [clearPinned, clearTrails, dateOverride, drawExposureFrame, endHold, staticExposure]);
+  }, [clearPinned, clearTrails, dateOverride, drawExposureFrame, endHold, settleHold, staticExposure]);
 
   const returnNow = useCallback(() => {
     useSkyStore.getState().setTimeOffset(0);
     clearTrails();
     if (skyPreparationRef.current) renderRef.current();
     else computeRef.current();
-    setTimeTravel({ holding: false, speed: null, offsetLabel: null });
+    setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: null });
   }, [clearTrails]);
 
   useEffect(() => {
@@ -560,7 +635,7 @@ export default function LookUpSky() {
     if (previousContext.observer !== observer || previousContext.dateOverride !== dateOverride) {
       clearTrails();
       const offset = useSkyStore.getState().timeOffsetMs;
-      setTimeTravel({ holding: false, speed: null, offsetLabel: offset ? formatOffset(offset) : null });
+      setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: offset ? formatOffset(offset) : null });
     }
     trailContextRef.current = { observer, dateOverride };
 
@@ -697,16 +772,18 @@ export default function LookUpSky() {
       const { camera, snapshot: displayed, horizon } = current;
       const started = performance.now();
       const rendered = drawStars(current, started);
-      if (draggingRef.current) {
-        const published = useSkyStore.getState().snapshotDate;
-        if (published === null || Math.abs(displayed.date.getTime() - published) >= 1000) {
-          setSnapshotDate(displayed.date.getTime());
+      if (draggingRef.current || holdRef.current.active) {
+        if (draggingRef.current) {
+          const published = useSkyStore.getState().snapshotDate;
+          if (published === null || Math.abs(displayed.date.getTime() - published) >= 1000) {
+            setSnapshotDate(displayed.date.getTime());
+          }
         }
         if (new URLSearchParams(window.location.search).has('skydebug')) {
           (window as unknown as Record<string, unknown>).__sky = {
             observer: displayed.observer, lightPollution: displayed.pollution,
             snapshot: displayed, camera, rendered, interactiveStars: [], facing: facingRef.current,
-            view: viewRef.current, dragging: true, localCamera: baseCameraRef.current,
+            view: viewRef.current, dragging: draggingRef.current, localCamera: baseCameraRef.current,
             groundY: horizonScreenY(baseCameraRef.current!), campfire: projectCampfire(baseCameraRef.current!),
             computeDurationMs, renderDurationMs: performance.now() - started,
           };
@@ -791,7 +868,7 @@ export default function LookUpSky() {
       const dpr = Math.min(window.devicePixelRatio || 1, width < MOBILE_BREAKPOINT_PX ? 1.5 : 2);
       if (previous?.width === width && previous.height === sky.clientHeight && canvas.width === Math.round(width * dpr)) return;
       finishPan();
-      if (holdRef.current.active) endHold();
+      if (holdRef.current.active) endHold(false);
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(resize);
     });
@@ -911,7 +988,7 @@ export default function LookUpSky() {
     if (!facingChanged && !locationChanged && !viewChanged) return;
     if (facingChanged || locationChanged) finishPan(false);
     if (locationChanged) stopHold();
-    else if (!draggingRef.current) endHold();
+    else if (!draggingRef.current) endHold(false);
     previousObserverRef.current = observer;
     facingRef.current = facing;
     viewRef.current = view;
@@ -975,11 +1052,15 @@ export default function LookUpSky() {
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReducedMotion(query.matches);
+    const update = () => {
+      reducedRef.current = query.matches;
+      setReducedMotion(query.matches);
+      if (query.matches && holdRef.current.active) endHold(false);
+    };
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
-  }, []);
+  }, [endHold]);
 
   // Leaving Look Up hands the sky over to the page background: a viewport-sized
   // layer renders the background's current-time view beneath the
@@ -1096,6 +1177,7 @@ export default function LookUpSky() {
   }, [clearPinned]);
 
   const hit = (event: PointerEvent<HTMLDivElement>, stars: readonly RenderedStar[] = starsRef.current) => {
+    if (holdRef.current.active) return null;
     const bounds = sceneRef.current?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
     const camera = baseCameraRef.current;
     if (camera && event.clientY - bounds.top > horizonScreenY(camera)) return null;
@@ -1103,10 +1185,24 @@ export default function LookUpSky() {
     return hitTestStar(stars, event.clientX - bounds.left, event.clientY - bounds.top, radius);
   };
   const hitNamed = (event: PointerEvent<HTMLDivElement>) => {
-    const nearest = hit(event, visibleStarsRef.current);
-    return starsRef.current.find(entry => entry.star.id === nearest?.star.id) ?? null;
+    if (holdRef.current.active) return null;
+    const bounds = sceneRef.current?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
+    const camera = baseCameraRef.current;
+    if (camera && event.clientY - bounds.top > horizonScreenY(camera)) return null;
+    const isMouse = event.pointerType === 'mouse';
+    const radius = isMouse ? LOOK_UP_HIT_RADIUS.mouse : LOOK_UP_HIT_RADIUS.touch;
+    const snapRadius = isMouse ? LOOK_UP_NAMED_SNAP_RADIUS.mouse : LOOK_UP_NAMED_SNAP_RADIUS.touch;
+    return hitTestNamedStar(
+      starsRef.current,
+      visibleStarsRef.current,
+      event.clientX - bounds.left,
+      event.clientY - bounds.top,
+      radius,
+      snapRadius,
+    );
   };
   const toggleNamedStar = (id: number) => {
+    hintActionsRef.current.exploreCompleted();
     if (pinnedIds.includes(id)) {
       suppressedStarRef.current = id;
       setHoveredId(null);
@@ -1122,7 +1218,7 @@ export default function LookUpSky() {
     <div
       ref={skyRef}
       className="look-up-sky absolute inset-0 overflow-hidden"
-      data-time-holding={timeTravel.holding ? '' : undefined}
+      data-time-holding={timeTravel.holding || timeTravel.coasting ? '' : undefined}
       data-trails-active={trailsActive ? '' : undefined}
       data-view-dragging={dragging ? '' : undefined}
       role="region"
@@ -1137,7 +1233,7 @@ export default function LookUpSky() {
             pointer.dragging = true;
             draggingRef.current = true;
             removeLightingLayer();
-            endHold();
+            endHold(false);
             setDragging(true);
             setHoveredId(null);
             setHoveredPreviewId(null);
@@ -1159,7 +1255,9 @@ export default function LookUpSky() {
         }
         if (event.pointerType === 'mouse') {
           const namedId = hitNamed(event)?.star.id ?? null;
-          const previewId = hit(event, previewStarsRef.current)?.star.id ?? null;
+          const previewId = namedId !== null
+            ? (previewStarsRef.current.some(entry => entry.star.id === namedId) ? namedId : null)
+            : hit(event, previewStarsRef.current)?.star.id ?? null;
           const targetId = previewId ?? namedId;
           pointerStarRef.current = targetId;
           if (targetId !== suppressedStarRef.current) suppressedStarRef.current = null;
@@ -1195,13 +1293,22 @@ export default function LookUpSky() {
       onPointerCancel={() => { finishPan(); }}
       onLostPointerCapture={() => { if (pointerDown.current) finishPan(); }}
     >
-      <SkyHintsProvider ready={skySize !== null} holding={timeTravel.holding} dragging={dragging}
-        polarisVisible={observer.source === 'default' && !!frame && frame.snapshot.sunAltitude <= -12 &&
-          frame.stars.some(({ star }) => star.hip === 11767)}>
+      <SkyHintsProvider
+        ready={skySize !== null}
+        skyHeight={skySize?.height ?? null}
+        holding={timeTravel.holding}
+        coasting={timeTravel.coasting}
+        dragging={dragging}
+        nightSky={!!frame && frame.snapshot.sunAltitude <= -12}
+        polarisVisible={!!frame && frame.snapshot.sunAltitude <= -12 &&
+          frame.stars.some(({ star }) => star.hip === 11767)}
+        panelOpen={logOpen || detailsOpen}
+      >
+      <SkyHintActionsBridge actionsRef={hintActionsRef} />
       <div className="look-up-ground-objects pointer-events-none absolute inset-0 z-20">
         <Campfire camera={localCamera} dragging={dragging} skyRef={skyRef} />
       </div>
-      <CampfireLog skyHeight={frame?.camera.height} />
+      <CampfireLog skyHeight={frame?.camera.height} onOpenChange={setLogOpen} />
       <button
         type="button"
         className="sky-tool-button sky-guides-toggle"
@@ -1242,6 +1349,7 @@ export default function LookUpSky() {
       )}
       <TrailControls
         holding={timeTravel.holding}
+        coasting={timeTravel.coasting}
         speed={timeTravel.speed}
         offsetLabel={timeTravel.offsetLabel}
         reduced={reducedMotion}

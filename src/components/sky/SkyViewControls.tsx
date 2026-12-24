@@ -4,9 +4,11 @@ import { Compass, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { directionName, SKY_DIRECTIONS } from '@/lib/sky/look-up';
 import { useSkyDirection } from './SkyDirection';
+import { SkyHint, useSkyHints } from './SkyHints';
 
 export default function SkyViewControls({ dragging = false }: { dragging?: boolean }) {
   const { facing, view, isCustomView, cycleFacing, resetView } = useSkyDirection();
+  const { touch } = useSkyHints();
   const directionButtonRef = useRef<HTMLButtonElement>(null);
   const wasDragging = useRef(false);
   const [showAltitude, setShowAltitude] = useState(false);
@@ -50,6 +52,9 @@ export default function SkyViewControls({ dragging = false }: { dragging?: boole
           <Compass size={16} aria-hidden="true" />
           <span>{currentDirection}</span>
         </button>
+      <SkyHint kind="explore" className="sky-discovery-hint--explore">
+        {touch ? 'Drag to explore. Tap a bright star.' : 'Drag to explore. Click a bright star.'}
+      </SkyHint>
     </div>
   );
 }

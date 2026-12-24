@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { useReducedMotion } from 'framer-motion';
+import { createPortal } from 'react-dom';
 import { useSkyDirection } from './SkyDirection';
 import { campfireReducer, INITIAL_CAMPFIRE, observationFacing, OBSERVATION_DWELL_MS } from '@/lib/achievements/session';
 import { canHaveSpecialOutcome, isStarlit, roastTimings } from '@/lib/achievements/marshmallow';
 import { createMarshmallowMeteor, type MarshmallowMeteorFlight } from '@/lib/sky/marshmallow-meteor';
 import type { Camera } from '@/lib/sky/projection';
 import { projectCampfire } from '@/lib/sky/ground';
+import { clearCampfireArrival, hasCampfireArrival } from '@/lib/sky/entry-intent';
 import MarshmallowMeteor from './MarshmallowMeteor';
 import { useAchievementStore } from '@/lib/stores/achievementStore';
 import AchievementToast, { type CampfireMessage } from './AchievementToast';
@@ -61,14 +62,128 @@ export default function Campfire({ camera, dragging, skyRef }: {
   const dismissMessage = useCallback((key: string) => setMessages(current => current.filter(message => message.key !== key)), []);
   const [embers, setEmbers] = useState<Ember[]>([]);
   const emberId = useRef(0);
-  const reducedMotion = useReducedMotion();
+  const [reducedMotion, setReducedMotion] = useState(false);
   const id = useId();
   const { touch, campfireChanged, fireClicked, tasteClicked, tasteCompleted } = useSkyHints();
   const firstReady = phase === 'ready' && eaten === 0;
+  const starlightReleasedRef = useRef(false);
+  const [autoIgniting, setAutoIgniting] = useState(() => hasCampfireArrival());
+  const [hintShield, setHintShield] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const hintShieldTimer = useRef(0);
+  const placementRef = useRef(placement);
+  placementRef.current = placement;
 
   useEffect(() => {
-    campfireChanged({ visible: visible && pageVisible, fireOn, ready: firstReady });
-  }, [visible, pageVisible, fireOn, firstReady, campfireChanged]);
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  const armHintShield = useCallback((kind: 'fire' | 'taste', el: HTMLElement | null) => {
+    window.clearTimeout(hintShieldTimer.current);
+    const rect = el?.getBoundingClientRect();
+    const sky = skyRef.current?.getBoundingClientRect();
+    if (rect && sky && rect.width > 0 && rect.height > 0) {
+      const padLeft = 12;
+      const padRight = 12;
+      const padTop = 14;
+      const padBottom = 6;
+      setHintShield({
+        left: rect.left - sky.left - padLeft,
+        top: rect.top - sky.top - padTop,
+        width: rect.width + padLeft + padRight,
+        height: rect.height + padTop + padBottom,
+      });
+    } else {
+      const current = placementRef.current;
+      if (!current) return;
+      const anchorX = kind === 'fire' ? current.x : current.x + 24 * current.scale;
+      const anchorY = kind === 'fire' ? current.y - 62 * current.scale : current.y - 90 * current.scale;
+      setHintShield({
+        left: anchorX - 74,
+        top: anchorY - 40,
+        width: 148,
+        height: 46,
+      });
+    }
+    hintShieldTimer.current = window.setTimeout(() => setHintShield(null), 450);
+  }, [skyRef]);
+
+  useEffect(() => () => window.clearTimeout(hintShieldTimer.current), []);
+
+  const { trailsBlocked, exploreBlocked } = (() => {
+    if (!visible || !placement || !camera) return { trailsBlocked: false, exploreBlocked: false };
+    const isNarrow = camera.width < 640;
+    const inset = camera.width >= 1024
+      ? Math.max(32, (camera.width - 1536) / 2 + 32)
+      : camera.width >= 640
+        ? Math.max(24, (camera.width - 1536) / 2 + 24)
+        : 16;
+    const hintTop = camera.height - (isNarrow ? 188 : 108);
+    const hintBottom = camera.height - 44;
+    const targetLeft = placement.x - Math.min(42 * placement.scale, 46);
+    const targetRight = placement.x + (fireOn ? 70 : Math.min(42 * placement.scale, 46));
+    const targetTop = placement.y - 108 * placement.scale;
+    const targetBottom = placement.y;
+    const verticalOverlap = targetTop <= hintBottom && targetBottom >= hintTop;
+    const trailsLeft = inset - 8;
+    const trailsRight = isNarrow ? camera.width / 2 - 48 : inset + 220;
+    const exploreLeft = isNarrow ? camera.width / 2 + 48 : camera.width - inset - 268;
+    const exploreRight = camera.width - inset + 8;
+    return {
+      trailsBlocked: verticalOverlap && targetLeft <= trailsRight && targetRight >= trailsLeft,
+      exploreBlocked: verticalOverlap && targetLeft <= exploreRight && targetRight >= exploreLeft,
+    };
+  })();
+
+  useEffect(() => {
+    campfireChanged({
+      visible: visible && pageVisible,
+      fireOn,
+      ready: firstReady,
+      autoIgniting,
+      trailsBlocked,
+      exploreBlocked,
+    });
+  }, [visible, pageVisible, fireOn, firstReady, autoIgniting, trailsBlocked, exploreBlocked, campfireChanged]);
+
+  // Honor one-shot campfire arrival from the homepage invitation card: ignite
+  // gently once the entrance settles and the northern campfire is in view.
+  useEffect(() => {
+    if (!autoIgniting) return;
+    if (fireOn) {
+      clearCampfireArrival();
+      setAutoIgniting(false);
+      return;
+    }
+    if (dragging) {
+      clearCampfireArrival();
+      setAutoIgniting(false);
+      return;
+    }
+    if (!camera) return;
+    if (!visible) {
+      clearCampfireArrival();
+      setAutoIgniting(false);
+      return;
+    }
+    if (!pageVisible) return;
+    const delay = reducedMotion ? 40 : 760;
+    const timer = window.setTimeout(() => {
+      if (document.hidden || sessionRef.current.fireOn || !frameRef.current.visible || frameRef.current.dragging) return;
+      clearCampfireArrival();
+      setAutoIgniting(false);
+      dispatch({ type: 'toggle' });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [autoIgniting, fireOn, dragging, camera, visible, pageVisible, reducedMotion]);
+
+  useEffect(() => () => {
+    clearCampfireArrival();
+  }, []);
 
   useEffect(() => {
     const resize = () => setFlights(current => current.length ? [] : current);
@@ -125,7 +240,7 @@ export default function Campfire({ camera, dragging, skyRef }: {
       at(() => dispatch({ type: 'enter' }), EAT_MS + roastTimings(sessionRef.current.eaten + 1).wait);
     }
     return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [fireOn, phase, reducedMotion]);
+  }, [fireOn, phase]);
 
   useEffect(() => {
     if (!completion || completion === lastCompletion.current) return;
@@ -137,7 +252,12 @@ export default function Campfire({ camera, dragging, skyRef }: {
     const flight = sky && canRelease
       ? createMarshmallowMeteor(round, completion.outcome, completion.origin, sky.width, sky.height)
       : null;
-    if (flight) setFlights(current => [...current, flight]);
+    if (flight) {
+      starlightReleasedRef.current = true;
+      setFlights(current => [...current, flight]);
+    } else if (isStarlit(completion.outcome) && !starlightReleasedRef.current) {
+      dispatch({ type: 'starlight-missed' });
+    }
     const ids = useAchievementStore.getState().discover({ ...completion, meteorReleased: flight !== null });
     setMessages(current => [
       ...(completion.eaten === 40 ? current.filter(message => message.type === 'achievement') : current),
@@ -165,6 +285,8 @@ export default function Campfire({ camera, dragging, skyRef }: {
   }, [fireOn, reducedMotion]);
 
   const setFire = (lit: boolean) => {
+    clearCampfireArrival();
+    setAutoIgniting(false);
     if (sessionRef.current.fireOn === lit) return;
     fireClicked(lit);
     setMessages(current => current.filter(message => message.type === 'achievement'));
@@ -187,21 +309,103 @@ export default function Campfire({ camera, dragging, skyRef }: {
 
   const stopPropagation = (event: { stopPropagation(): void }) => event.stopPropagation();
 
+  const toastLayout = ((): { style?: CSSProperties; align?: 'center' | 'right' | 'left' } => {
+    if (!camera) return {};
+    const isNarrow = camera.width < 640;
+    const baseBottom = isNarrow ? 162 : 138;
+    // Keep the notification fully inside short landscape sky viewports.
+    const maxInSky = Math.max(12, Math.floor(camera.height - 64));
+    if (!visible || !placement) {
+      return { style: { bottom: Math.min(baseBottom, maxInSky) } };
+    }
+    const campfireTopFromBottom = Math.max(0, camera.height - (placement.y - 108 * placement.scale));
+    const clearance = isNarrow ? 38 : 20;
+    const desired = Math.max(baseBottom, Math.ceil(campfireTopFromBottom + clearance));
+    if (desired > maxInSky) {
+      const skyRect = skyRef.current?.getBoundingClientRect();
+      const returnRect = skyRef.current?.querySelector('.sky-time-return')?.getBoundingClientRect();
+      const returnElevated = Boolean(skyRect && returnRect && (skyRect.bottom - returnRect.top) > 52);
+      const leftMinX = returnElevated && skyRect && returnRect
+        ? Math.max(16, Math.ceil(returnRect.right - skyRect.left + 8))
+        : 16;
+      const countReserve = eaten > 0 ? 78 * placement.scale + 96 : 48 * placement.scale;
+      const fireLeft = placement.x - countReserve;
+      const fireRight = placement.x + 70 * placement.scale;
+      const rightSpace = camera.width - 16 - fireRight;
+      const leftSpace = fireLeft - leftMinX;
+      // If neither horizontal flank fits a readable toast (e.g. narrow short landscape with
+      // elevated return control + panned campfire), place it in the open top-center sky corridor.
+      if (rightSpace < 100 && leftSpace < 100) {
+        const gridRect = skyRef.current?.querySelector('.sky-guides-toggle')?.getBoundingClientRect();
+        const achRect = skyRef.current?.querySelector('.campfire-log-trigger')?.getBoundingClientRect();
+        const gridRight = skyRect && gridRect ? Math.ceil(gridRect.right - skyRect.left + 8) : 84;
+        const achLeft = skyRect && achRect ? Math.floor(achRect.left - skyRect.left - 8) : camera.width - 126;
+        const onRight = placement.x >= camera.width / 2;
+        const bandLeft = onRight ? gridRight : Math.max(gridRight, Math.ceil(fireRight + 6));
+        const bandRight = onRight ? Math.min(achLeft, Math.floor(placement.x - 36 * placement.scale)) : achLeft;
+        const bandWidth = bandRight - bandLeft;
+        if (bandWidth >= 100) {
+          return {
+            align: onRight ? 'left' : 'right',
+            style: onRight
+              ? { left: bandLeft, right: 'auto', top: 6, bottom: 'auto', transform: 'none', width: Math.min(220, bandWidth), textAlign: 'left' }
+              : { left: 'auto', right: camera.width - bandRight, top: 6, bottom: 'auto', transform: 'none', width: Math.min(220, bandWidth), textAlign: 'right' },
+          };
+        }
+        return {
+          align: 'center',
+          style: { left: gridRight, right: 'auto', top: 6, bottom: 'auto', transform: 'none', width: Math.max(100, achLeft - gridRight), textAlign: 'center' },
+        };
+      }
+      const useRight = rightSpace >= 100 || rightSpace >= leftSpace;
+      const availableWidth = Math.max(88, Math.min(220, Math.floor((useRight ? rightSpace : leftSpace) - 10)));
+      const sideBottom = Math.min(maxInSky, Math.max(49, Math.floor((camera.height - 56) / 2)));
+      return {
+        align: useRight ? 'right' : 'left',
+        style: useRight
+          ? { left: 'auto', right: 16, transform: 'none', bottom: sideBottom, width: availableWidth, textAlign: 'right' }
+          : { left: leftMinX, right: 'auto', transform: 'none', bottom: sideBottom, width: availableWidth, textAlign: 'left' },
+      };
+    }
+    return { style: { bottom: Math.min(desired, maxInSky) } };
+  })();
+
   return (
     <>
       <AchievementToast message={messages[0]}
+        style={toastLayout.style}
+        align={toastLayout.align}
         quiet={eaten === 40 && !(messages[0]?.type === 'achievement' && messages[0].id === 'four-skies-one-campfire')}
         onDismiss={dismissMessage} />
       {flights.map(flight => <MarshmallowMeteor key={flight.id} flight={flight} onFinish={finishFlight} />)}
       {visible && !dragging && placement && <>
-        <SkyHint kind="fire" className="campfire-discovery-hint" onActivate={() => setFire(true)}
-          style={{ left: placement.x, top: placement.y - 46 * placement.scale }}>
+        <SkyHint kind="fire" className="campfire-discovery-hint"
+          onActivate={el => { armHintShield('fire', el); setFire(true); }}
+          onDismiss={el => armHintShield('fire', el)}
+          actionLabel="Light campfire to roast"
+          style={{ left: placement.x, top: placement.y - 62 * placement.scale }}>
           {`${touch ? 'Tap' : 'Click'} to roast`}
         </SkyHint>
         <SkyHint kind="taste" className="campfire-discovery-hint"
-          style={{ left: placement.x + 24 * placement.scale, top: placement.y - 88 * placement.scale }}>
+          onActivate={el => { armHintShield('taste', el); eatMarshmallow(); }}
+          onDismiss={el => armHintShield('taste', el)}
+          actionLabel="Taste roasted marshmallow"
+          style={{ left: placement.x + 24 * placement.scale, top: placement.y - 90 * placement.scale }}>
           {`${touch ? 'Tap' : 'Click'} to taste`}
         </SkyHint>
+        {hintShield && skyRef.current && createPortal(
+          <div
+            aria-hidden="true"
+            className="campfire-hint-shield"
+            style={hintShield}
+            onPointerDown={stopPropagation}
+            onPointerUp={stopPropagation}
+            onPointerMove={stopPropagation}
+            onPointerCancel={stopPropagation}
+            onClick={stopPropagation}
+          />,
+          skyRef.current,
+        )}
       </>}
       <div className="campfire-world" data-visible={visible} data-interactive={interactive}
         aria-hidden={!interactive}
@@ -253,8 +457,9 @@ export default function Campfire({ camera, dragging, skyRef }: {
               <ellipse cx="108" cy="100.5" rx="2.2" ry="2.8" transform="rotate(-14 108 100.5)" />
               <ellipse cx="109" cy="90" rx="1.9" ry="2.4" transform="rotate(-10 109 90)" />
             </g>
-            <g fill="#a9764f" opacity="0.18">
-              <circle cx="62" cy="98" r="0.9" /><circle cx="71" cy="99" r="0.7" /><circle cx="54" cy="97" r="0.6" />
+            <g className="campfire-coals" fill="#e09a5b">
+              <circle cx="62" cy="98" r="1.4" /><circle cx="71" cy="99" r="1.1" /><circle cx="54" cy="97" r="1.0" />
+              <circle cx="67" cy="95.5" r="1.2" /><circle cx="77" cy="96.5" r="0.95" />
             </g>
             <g className="campfire-log-highlight" fill="none" stroke="#d6b28b" strokeWidth="0.85" strokeLinecap="round">
               <path d="M31 95Q33 93 40 94L104 97M38 91Q43 88 50 89L102 84Q109 84 110 88M51 85 92 100" />
@@ -326,6 +531,19 @@ export default function Campfire({ camera, dragging, skyRef }: {
           })}
         </div>
       </div>
+      {/* Absorb eager clicks over the marshmallow zone while waiting, entering,
+          or roasting so they never fall through to extinguish the fire beneath. */}
+      {fireOn && (phase === 'idle' || phase === 'entering' || phase === 'roasting') && (
+        <div
+          aria-hidden="true"
+          className="campfire-eat campfire-eat-shield"
+          onPointerDown={stopPropagation}
+          onPointerUp={stopPropagation}
+          onPointerMove={stopPropagation}
+          onPointerLeave={stopPropagation}
+          onClick={stopPropagation}
+        />
+      )}
       {/* Stays mounted (disabled) through the bite animation so a fast
           second click lands here instead of the fire toggle beneath. */}
       {(phase === 'ready' || phase === 'eating') && (

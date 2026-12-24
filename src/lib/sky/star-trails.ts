@@ -20,10 +20,12 @@ import { createTrailIndex, createTrailOrbit, createTrailProjector, trailOrbitDir
 /** One sidereal day in milliseconds (86164.0905 s). */
 export const SIDEREAL_DAY_MS = 86164090.5;
 
-/** Hold-to-fast-forward ramp: starts at 60x, doubles every 800 ms, capped. */
-export const SPEED_START = 60;
+/** Hold-to-fast-forward ramp: starts at 420x, doubles every 1100 ms, capped at 7200x. */
+export const SPEED_START = 420;
 export const SPEED_MAX = 7200;
-export const SPEED_DOUBLING_MS = 800;
+export const SPEED_DOUBLING_MS = 1100;
+export const NIGHT_TAP_THRESHOLD_MS = 320;
+export const NIGHT_DEMO_HOLD_MS = 2700;
 
 export const TRAIL_HOLD_MS = 20_000;
 export const TRAIL_FADE_MS = 4_000;
@@ -137,10 +139,14 @@ export function virtualElapsedMs(holdMs: number): number {
   return rampFactor * (SPEED_MAX / SPEED_START - 1) + SPEED_MAX * (holdMs - rampToMaxMs);
 }
 
-/** Compact time offset for the pill: "+38m", "+2h 14m", "+1d 3h". */
+/** Compact time offset for the status label: "+25s", "+38m", "+2h 14m", "+1d 3h". */
 export function formatOffset(offsetMs: number): string {
   const sign = offsetMs < 0 ? "\u2212" : "+";
-  const minutes = Math.round(Math.abs(offsetMs) / 60000);
+  const abs = Math.abs(offsetMs);
+  if (abs > 0 && abs < 60000) {
+    return `${sign}${Math.max(1, Math.round(abs / 1000))}s`;
+  }
+  const minutes = Math.round(abs / 60000);
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
   const mins = minutes % 60;

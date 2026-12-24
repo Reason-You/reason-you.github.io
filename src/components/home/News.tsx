@@ -1,6 +1,9 @@
 'use client';
 
+import { Suspense, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 
 export interface NewsItem {
@@ -11,6 +14,16 @@ export interface NewsItem {
 interface NewsProps {
     items: NewsItem[];
     title?: string;
+}
+
+const linkClassName = 'text-accent font-medium transition-all duration-200 rounded hover:bg-accent/10 hover:shadow-sm';
+
+function InternalNewsLink({ href, children }: { href: string; children: ReactNode }) {
+    const query = useSearchParams().toString();
+    const [path, hash] = href.split('#');
+    const separator = path.includes('?') ? '&' : '?';
+    const target = query ? `${path}${separator}${query}${hash ? `#${hash}` : ''}` : href;
+    return <Link href={target} className={linkClassName}>{children}</Link>;
 }
 
 export default function News({ items, title = 'News' }: NewsProps) {
@@ -29,13 +42,20 @@ export default function News({ items, title = 'News' }: NewsProps) {
                             <ReactMarkdown
                                 components={{
                                     p: ({ children }) => <p>{children}</p>,
-                                    a: ({ ...props }) => (
+                                    a: ({ href, children, ...props }) => href?.startsWith('/') ? (
+                                        <Suspense fallback={<Link href={href} className={linkClassName}>{children}</Link>}>
+                                            <InternalNewsLink href={href}>{children}</InternalNewsLink>
+                                        </Suspense>
+                                    ) : (
                                         <a
+                                            href={href}
                                             {...props}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            className="text-accent font-medium transition-all duration-200 rounded hover:bg-accent/10 hover:shadow-sm"
-                                        />
+                                            className={linkClassName}
+                                        >
+                                            {children}
+                                        </a>
                                     ),
                                 }}
                             >

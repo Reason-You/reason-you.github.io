@@ -16,6 +16,7 @@ const {
   cameraAtOffset, poleAxis, speedMultiplier, virtualElapsedMs, formatOffset,
   snapshotAtOffset, sliceOpacity, trailTailMs, TrailBuffer,
   SIDEREAL_DAY_MS, SPEED_DOUBLING_MS, SPEED_MAX, SPEED_START,
+  NIGHT_DEMO_HOLD_MS, NIGHT_TAP_THRESHOLD_MS,
   TRAIL_TAIL_NIGHT_MS, TRAIL_TAIL_DAY_MS,
 } = require('../src/lib/sky/star-trails.ts');
 const { createCamera, project } = require('../src/lib/sky/projection.ts');
@@ -174,8 +175,10 @@ test('trail opacity changes continuously through twilight and the former night t
   }
 });
 
-test('speed ramp starts at 60x, caps at 7200x and integrates continuously', () => {
+test('speed ramp starts at SPEED_START, caps at 7200x and integrates continuously', () => {
   assert.equal(SPEED_MAX, 7200);
+  assert.ok(NIGHT_TAP_THRESHOLD_MS > 0 && NIGHT_DEMO_HOLD_MS > NIGHT_TAP_THRESHOLD_MS);
+  assert.ok(virtualElapsedMs(NIGHT_DEMO_HOLD_MS) >= 45 * 60e3, 'night click demo covers a clear star-trail arc');
   assert.equal(speedMultiplier(0), SPEED_START);
   assert.equal(speedMultiplier(-5), SPEED_START);
   near(speedMultiplier(SPEED_DOUBLING_MS), 2 * SPEED_START, 1e-9);
@@ -209,6 +212,8 @@ test('offset labels stay compact across minutes, hours and days', () => {
   assert.equal(formatOffset(26 * 3600e3), '+1d 2h');
   assert.equal(formatOffset((26 * 60 + 40) * 60e3), '+1d 2h 40m');
   assert.equal(formatOffset(-38 * 60e3), '\u221238m');
+  assert.equal(formatOffset(25e3), '+25s');
+  assert.equal(formatOffset(-15e3), '\u221215s');
   assert.equal(formatOffset(0), '+0m');
 });
 

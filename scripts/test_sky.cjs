@@ -18,7 +18,7 @@ const { DEFAULT_OBSERVER, SKY_DAYTIME_VISIBILITY } = require('../src/lib/sky/con
 const { createCamera, project } = require('../src/lib/sky/projection.ts');
 const { drawSky, projectSkyStars, magnitudeToAlpha, magnitudeToRadius, colorIndexToRgb, starInkRgb, trailHeadPoint } = require('../src/lib/sky/renderer.ts');
 const {
-  createLookUpCamera, interactiveStars, hitTestStar, togglePinnedId, reconcilePinnedIds, positionStarLabel, positionStarLabels,
+  createLookUpCamera, interactiveStars, hitTestStar, hitTestNamedStar, togglePinnedId, reconcilePinnedIds, positionStarLabel, positionStarLabels,
   readFacing, SKY_DIRECTIONS, viewForFacing, normalizeSkyView, directionName, cardinalFacing, dragSkyView,
 } = require('../src/lib/sky/look-up.ts');
 const names = require('../src/lib/sky/star-names-data.json');
@@ -472,6 +472,13 @@ test('nearest pointer hit, mouse/touch radii, and brightness tie-break for unres
   assert.equal(hitTestStar(stars, 73, 100, 16), null);
   assert.equal(hitTestStar(stars, 73, 100, 28).star.id, 1);
   assert.equal(hitTestStar([entry(1, 100, 100, 2), entry(2, 100.1, 100, 1)], 100, 100, 16).star.id, 2);
+
+  // Named-star snap prevents a nearby faint unnamed star from intercepting bright-star taps,
+  // while isolated clicks on unnamed stars remain quiet.
+  const named = [{ star: { id: 10, mag: 2.0 }, point: { x: 100, y: 100 }, name: { chinese: '勾陈一', english: 'Polaris' } }];
+  const all = [...named, entry(99, 95, 100, 6.3), entry(100, 122, 100, 5.8)];
+  assert.equal(hitTestNamedStar(named, all, 96, 100, 28, 16).star.id, 10);
+  assert.equal(hitTestNamedStar(named, all, 122, 100, 28, 16), null);
 });
 
 test('names accumulate: clicks toggle one star at a time; updates keep only visible stars', () => {

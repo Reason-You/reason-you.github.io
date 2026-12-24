@@ -7,16 +7,22 @@ import { useAchievementStore } from '@/lib/stores/achievementStore';
 import AchievementIcon from './AchievementIcon';
 import './campfire-log.css';
 
-export default function CampfireLog({ skyHeight }: { skyHeight?: number }) {
+export default function CampfireLog({ skyHeight, onOpenChange }: {
+  skyHeight?: number;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<AchievementId | null>(null);
   const record = useAchievementStore(state => state.record);
+  const hydrated = useAchievementStore(state => state.hydrated);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion();
   const id = useId();
   const close = useCallback(() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }, []);
+
+  useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
 
   useEffect(() => { useAchievementStore.getState().hydrate(); }, []);
   useEffect(() => {
@@ -35,16 +41,30 @@ export default function CampfireLog({ skyHeight }: { skyHeight?: number }) {
 
   const effectiveSelectedId = selectedId && record.unlocked[selectedId] ? selectedId : record.recentId;
   const selected = ACHIEVEMENTS.find(a => a.id === effectiveSelectedId && record.unlocked[a.id]);
+  const unlockedCount = Object.keys(record.unlocked).length;
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
   return (
     <div ref={wrapper} className="campfire-log-control" onPointerDown={stop} onPointerUp={stop}
       onPointerMove={stop} onPointerLeave={stop} onClick={stop} onWheel={stop}>
       <button ref={trigger} type="button" className="campfire-log-trigger" aria-expanded={open}
+        aria-label="Achievements" aria-describedby={hydrated ? `${id}-progress` : undefined}
         aria-controls={`${id}-panel`} aria-haspopup="dialog"
         onClick={() => {
           if (open) close();
           else { setSelectedId(record.recentId); setOpen(true); }
-        }}>Achievements</button>
+        }}>
+        <span>Achievements</span>
+        {hydrated && (
+          <span className="campfire-log-progress" data-has-unlocks={unlockedCount > 0} aria-hidden="true">
+            {`${unlockedCount}/${ACHIEVEMENTS.length}`}
+          </span>
+        )}
+      </button>
+      {hydrated && (
+        <span id={`${id}-progress`} className="sr-only">
+          {`${unlockedCount} of ${ACHIEVEMENTS.length} discovered`}
+        </span>
+      )}
       <AnimatePresence>
         {open && (
           <motion.div id={`${id}-panel`} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`}
@@ -66,7 +86,7 @@ export default function CampfireLog({ skyHeight }: { skyHeight?: number }) {
                   <h3>{selected.name}</h3>
                 </div>
                 <p className="campfire-log-description">{selected.description}</p>
-              </> : <p className="campfire-log-empty">No discoveries yet.</p>}
+              </> : <p className="campfire-log-empty">No discoveries yet. Light the northern campfire and stay a while.</p>}
             </section>
             <ul className="campfire-discoveries" aria-label="Discoveries">
               {ACHIEVEMENTS.map(achievement => (

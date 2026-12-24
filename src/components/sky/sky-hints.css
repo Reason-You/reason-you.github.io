@@ -1,40 +1,137 @@
+/* Clean, boxless, underline-free floating discovery text over the sky. */
 .sky-discovery-hint {
   position: absolute;
   z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   border: 0;
-  padding: 4px 0;
   background: transparent;
-  color: var(--neutral-500);
+  color: var(--neutral-600);
   font: inherit;
   font-size: 12px;
   line-height: 16px;
-  white-space: nowrap;
-  cursor: pointer;
+  text-shadow: 0 1px 6px rgba(254, 255, 254, 0.9);
   pointer-events: auto;
   touch-action: manipulation;
-  opacity: 1;
-  transition: opacity 200ms ease-out, color 200ms ease-out;
   animation: sky-discovery-hint-in 200ms ease-out;
 }
 
-.sky-discovery-hint[data-leaving='true'] {
-  opacity: 0;
+html.dark .sky-discovery-hint {
+  color: rgba(226, 232, 240, 0.86);
+  text-shadow: 0 1px 8px rgba(15, 23, 42, 0.92);
 }
 
-.sky-discovery-hint:hover { color: var(--primary); }
-.sky-discovery-hint:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 3px;
+.sky-discovery-hint[data-hint-kind='fire'],
+.sky-discovery-hint[data-hint-kind='taste'] {
+  color: var(--accent);
+}
+
+.sky-discovery-hint-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 4px 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 180ms ease-out;
+}
+
+.sky-discovery-hint-action::after {
+  content: '';
+  position: absolute;
+  inset: -12px -4px -3px -4px;
+}
+
+.sky-discovery-hint-action:hover {
+  color: var(--primary);
+}
+
+.sky-discovery-hint-action:focus-visible,
+.sky-discovery-hint-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.sky-discovery-hint-close {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--neutral-500);
+  cursor: pointer;
+  transition: color 180ms ease-out;
+}
+
+.sky-discovery-hint-close::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px -3px -8px;
+}
+
+.sky-discovery-hint-close:hover {
+  color: var(--primary);
+}
+
+.sky-discovery-hint-note {
+  font-weight: 400;
+}
+
+.sky-discovery-hint-note:hover {
+  color: var(--primary);
+}
+
+.sky-discovery-hint-note-x {
+  flex: none;
+  color: var(--neutral-500);
 }
 
 .sky-discovery-hint--trails {
   left: 0;
-  bottom: 100%;
+  bottom: calc(100% + 2px);
   width: max-content;
   max-width: calc(100vw - 2 * var(--sky-control-inset));
-  min-height: 44px;
+}
+
+.sky-discovery-hint--trails .sky-discovery-hint-action {
+  min-width: 0;
+  max-width: 100%;
   white-space: normal;
   text-align: left;
+}
+
+.sky-discovery-hint--explore {
+  right: 0;
+  bottom: calc(100% + 2px);
+  width: max-content;
+  max-width: min(260px, calc(100vw - 2 * var(--sky-control-inset)));
+}
+
+.sky-discovery-hint--explore .sky-discovery-hint-action {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+@media (max-width: 639px) {
+  .sky-discovery-hint--trails,
+  .sky-discovery-hint--explore {
+    max-width: calc(50vw - var(--sky-control-inset) - 52px);
+  }
 }
 
 @keyframes sky-discovery-hint-in {
@@ -43,5 +140,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sky-discovery-hint { animation: none; transition: none; }
+  .sky-discovery-hint { animation: none; }
+  .sky-discovery-hint-action,
+  .sky-discovery-hint-close { transition: none; }
 }

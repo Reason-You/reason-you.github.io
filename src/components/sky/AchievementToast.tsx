@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ACHIEVEMENTS, type AchievementId } from '@/lib/achievements/definitions';
 import AchievementIcon from './AchievementIcon';
@@ -10,10 +10,12 @@ export type CampfireMessage = { key: string } & (
   | { type: 'burnt' }
 );
 
-export default function AchievementToast({ message, quiet, onDismiss }: {
+export default function AchievementToast({ message, quiet, onDismiss, style, align = 'center' }: {
   message?: CampfireMessage;
   quiet: boolean;
   onDismiss: (key: string) => void;
+  style?: CSSProperties;
+  align?: 'center' | 'right' | 'left';
 }) {
   const reduced = useReducedMotion();
   const [visible, setVisible] = useState(false);
@@ -30,7 +32,14 @@ export default function AchievementToast({ message, quiet, onDismiss }: {
   if (quiet) return null;
   const achievement = message?.type === 'achievement' ? ACHIEVEMENTS.find(a => a.id === message.id) : null;
   return (
-    <div className="campfire-notifications" role="status" aria-live="polite" aria-atomic="true">
+    <div
+      className="campfire-notifications"
+      data-align={align}
+      style={style}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
       <AnimatePresence mode="wait">
         {message && visible && (
           <motion.div key={message.key} className="campfire-notification"

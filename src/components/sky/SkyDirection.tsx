@@ -4,6 +4,7 @@ import { createContext, Suspense, useCallback, useContext, useLayoutEffect, useM
 import { useSearchParams } from 'next/navigation';
 import { normalizeSkyView, readFacing, SKY_DIRECTIONS, viewForFacing, type SkyFacing, type SkyView } from '@/lib/sky/look-up';
 import { LOOK_UP_DEFAULT_ALTITUDE, presetAltitude } from '@/lib/sky/ground';
+import { hasCampfireArrival } from '@/lib/sky/entry-intent';
 
 interface SkyDirectionState {
   facing: SkyFacing;
@@ -36,7 +37,7 @@ function DirectionQuery({ active, onChange }: {
   const params = useSearchParams();
   const facing = params.get('facing');
   useLayoutEffect(() => {
-    onChange(active ? readFacing(facing) : 'south');
+    onChange(active ? (hasCampfireArrival() ? 'north' : readFacing(facing)) : 'south');
   }, [active, facing, onChange]);
   return null;
 }

@@ -30,7 +30,7 @@ async page => {
   };
   const seed=n=>({version:1,unlocked:Object.fromEntries(ids.slice(0,n).map(id=>[id,'2026-01-15T13:00:00.000Z'])),recentId:n?ids[n-1]:null});
   const phase=async(p,selector)=>{await p.waitForSelector(`.campfire-marshmallow.m-${selector}`)};
-  const count=async(p,n)=>{await p.waitForFunction(n=>document.querySelector('.campfire-count')?.textContent===`${n===1?'Marshmallow':'Marshmallows'} · ${n}`,n)};
+  const count=async(p,n)=>{await p.waitForFunction(n=>document.querySelector('.campfire-count')?.textContent===`${n===1?'Marshmallow':'Marshmallows'} ${n}`,n)};
   const next=async p=>{
     for(let i=0;i<12;i++){
       const state=await p.evaluate(()=>document.querySelector('.campfire-marshmallow')?.className.match(/m-(idle|entering|roasting|ready|eating|retreat)/)?.[1]??'idle');
@@ -90,7 +90,7 @@ async page => {
     await next(p);await p.locator('.sky-direction-trigger').click();await p.waitForFunction(()=>window.__sky.facing==='south');await bite(p,5);await next(p);await p.locator('.sky-direction-trigger').click();await p.waitForFunction(()=>window.__sky.facing==='west');await bite(p,6);
     await p.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'null')?.unlocked['four-skies-one-campfire'],key);
     await p.locator('.campfire-toggle').click();await count(p,6);await p.reload();await ready(p);await p.clock.runFor(1200);
-    assert(await p.locator('.campfire-count').count()===0,'refresh starts a new visit count');await p.getByRole('button',{name:'Achievements',exact:true}).click();assert((await p.getByRole('dialog').innerText()).includes('1 / 12 discovered'),'refresh keeps permanent discovery');return true;
+    assert(await p.locator('.campfire-count').count()===0,'refresh starts a new visit count');await p.getByRole('button',{name:'Achievements',exact:true}).click();assert((await p.getByRole('dialog').innerText()).includes('2 / 12 discovered'),'refresh keeps permanent discoveries');return true;
   });
   await check('120 confirmed bites, all twelve discoveries, silent 40, direction-at-click and delayed discovery', {clock:true},async(p,context)=>{
     await p.evaluate(()=>{window.__gameSky=window.__sky;window.__canvasDraws=0;const ctx=document.querySelector('.look-up-stars').getContext('2d');const clear=ctx.clearRect;ctx.clearRect=function(...args){window.__canvasDraws++;return clear.apply(this,args)}});
@@ -98,7 +98,7 @@ async page => {
     for(let n=1;n<=120;n++){
       if(n===2||n===3||n===40){await p.locator('.sky-direction-trigger').click();await p.waitForFunction(f=>window.__sky.facing===f,n===2?'west':n===3?'north':'east');}
       if(n===5||n===6)await p.evaluate(()=>window.__roastRoll=.4);
-      assert(await p.locator('.campfire-marshmallow').getAttribute('data-outcome')===(n===5?'starlit':n===6?'fireball':'normal'),'starlight variants and normal protected milestones');
+      assert(await p.locator('.campfire-marshmallow').getAttribute('data-outcome')===(n===3||n===5?'starlit':n===6?'fireball':'normal'),'starlight variants, third-bite guarantee and normal protected milestones');
       if(n===40){
         await p.getByRole('button',{name:'Eat roasted marshmallow',exact:true}).click();await phase(p,'eating');
         await p.locator('.sky-direction-trigger').click();await p.waitForFunction(()=>window.__sky.facing==='south');
@@ -146,8 +146,9 @@ async page => {
       if(options.deny){
         await light(p);for(let n=1;n<=10;n++){await bite(p,n);if(n<10)await next(p)}
         await p.locator('.campfire-toggle').click();await p.getByRole('button',{name:'Achievements',exact:true}).click();
-        await p.waitForFunction(()=>document.querySelector('.campfire-log-total')?.textContent==='1 / 12 discovered');
-        assert((await p.getByRole('dialog').innerText()).includes('Cosmic Roaster'),'unavailable storage retains in-memory discovery');
+        await p.waitForFunction(()=>document.querySelector('.campfire-log-total')?.textContent==='2 / 12 discovered');
+        const dialogText=await p.getByRole('dialog').innerText();
+        assert(dialogText.includes('Cosmic Roaster')&&dialogText.includes('A Taste of the Stars'),'unavailable storage retains in-memory discoveries');
       }else{await p.locator('.campfire-toggle').click();await p.waitForSelector('.campfire-marshmallow.m-ready');await p.getByRole('button',{name:'Eat roasted marshmallow',exact:true}).click();await count(p,1)}
       return true;
     });

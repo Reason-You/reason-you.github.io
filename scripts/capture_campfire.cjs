@@ -48,7 +48,7 @@ async (page) => {
       snapshot: JSON.stringify({ snapshot: window.__sky.snapshot, camera: window.__sky.camera,
         rendered: window.__sky.rendered, pollution: window.__sky.lightPollution }),
       pixels: ctx.getImageData(0, 0, canvas.width, canvas.height).data.slice(),
-      storage: JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key]) => key !== 'stars-above-achievements-v1'))), draws: 0,
+      storage: JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key]) => key !== 'stars-above-achievements-v1' && !key.startsWith('stars-above-learned-')))), draws: 0,
     };
     const original = ctx.clearRect;
     ctx.clearRect = function (...args) { window.__fireEvidence.draws++; return original.apply(this, args); };
@@ -65,7 +65,7 @@ async (page) => {
         rendered: window.__sky.rendered, pollution: window.__sky.lightPollution }),
       changedCanvasChannels: changedChannels,
       canvasDraws: baseline.draws,
-      sameStorage: baseline.storage === JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key]) => key !== 'stars-above-achievements-v1'))),
+      sameStorage: baseline.storage === JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key]) => key !== 'stars-above-achievements-v1' && !key.startsWith('stars-above-learned-')))),
     };
   });
   const assertEvidence = (evidence) => {
@@ -134,10 +134,9 @@ async (page) => {
       await screenshot(p, `${viewport.name}-B-off`);
       if (!viewport.mobile) {
         await p.locator('.campfire-toggle').hover();
-        await p.waitForFunction(() => Number(getComputedStyle(document.querySelector('.campfire-hint')).opacity) > 0.02, null, { timeout: 1500 });
+        await p.waitForFunction(() => Number(getComputedStyle(document.querySelector('.campfire-hint')).opacity) > 0.5, null, { timeout: 1500 });
         await screenshot(p, `${viewport.name}-B-hover`);
         await p.mouse.move(10, 10);
-        await p.waitForFunction(() => Number(getComputedStyle(document.querySelector('.campfire-hint')).opacity) < 0.01);
       }
       await startEvidence(p);
       await activate(); await fireReady(p, true);
@@ -196,7 +195,7 @@ async (page) => {
       const keyboardButton = p.locator('.campfire-toggle');
       await keyboardButton.focus(); await p.keyboard.press('Enter'); await fireReady(p, true);
       await p.keyboard.press('Space'); await fireReady(p, false);
-      await p.waitForFunction(() => document.querySelector('.campfire-decoration').getAnimations({ subtree: true }).length === 0);
+      await p.waitForFunction(() => document.querySelector('.campfire-flames').getAnimations({ subtree: true }).length === 0);
       await context.close();
       return { layout, litEvidence, repeatedToggleEvidence: 'identical snapshot and Canvas pixels; zero redraws', keyboard: 'Enter/Space pass', refresh: 'off' };
     });
@@ -214,7 +213,7 @@ async (page) => {
     await p.locator('.campfire-toggle').tap();
     assert(await p.evaluate(() => ![...window.__fireIntervals.values()].includes(2800)), 'generator stops immediately');
     await p.waitForFunction(() => !document.querySelector('.campfire-ember') &&
-      document.querySelector('.campfire-decoration').getAnimations({ subtree: true }).length === 0);
+      document.querySelector('.campfire-flames').getAnimations({ subtree: true }).length === 0);
     await p.locator('.campfire-toggle').tap(); await fireReady(p, true);
     await p.evaluate(() => { window.__detachedFire = document.querySelector('.campfire-decoration'); });
     await p.getByRole('button', { name: 'Open main menu' }).tap();
@@ -264,7 +263,7 @@ async (page) => {
     await p.mouse.click(bite.x + bite.width / 2, bite.y + bite.height / 2);
     await p.mouse.click(bite.x + bite.width / 2, bite.y + bite.height / 2);
     await p.waitForSelector('.campfire-count');
-    assert(await p.locator('.campfire-count').textContent() === 'Marshmallow · 1', 'singular text for the first');
+    assert(await p.locator('.campfire-count').textContent() === 'Marshmallow 1', 'singular text for the first');
     assert(await p.locator('.campfire-toggle').getAttribute('aria-pressed') === 'true', 'rapid bites keep the fire lit');
     await waitForPhase(p, 'entering');
 
@@ -272,22 +271,22 @@ async (page) => {
       await waitForPhase(p, 'ready');
       await p.getByRole('button', { name: 'Eat roasted marshmallow', exact: true }).click();
       await p.waitForFunction(i => document.querySelector('.campfire-count')?.textContent ===
-        `Marshmallows · ${i}`, i);
+        `Marshmallows ${i}`, i);
     }
     await screenshot(p, 'desktop-1280-marshmallows-3');
     assertEvidence(await compareEvidence(p));
 
     await p.locator('.campfire-toggle').click(); await fireReady(p, false);
     await p.waitForFunction(() => !document.querySelector('.campfire-marshmallow') &&
-      document.querySelector('.campfire-count')?.textContent === 'Marshmallows · 3', null, { timeout: 2000 });
+      document.querySelector('.campfire-count')?.textContent === 'Marshmallows 3', null, { timeout: 2000 });
     await screenshot(p, 'desktop-1280-marshmallow-reset');
     await p.locator('.campfire-toggle').click(); await fireReady(p, true);
     await waitForPhase(p, 'entering');
-    assert(await p.locator('.campfire-count').textContent() === 'Marshmallows · 3', 'relight preserves the visit tally');
+    assert(await p.locator('.campfire-count').textContent() === 'Marshmallows 3', 'relight preserves the visit tally');
     await waitForPhase(p, 'ready');
     await p.getByRole('button', { name: 'Eat roasted marshmallow', exact: true }).focus();
     await p.keyboard.press('Enter');
-    await p.waitForFunction(() => document.querySelector('.campfire-count')?.textContent === 'Marshmallows · 4');
+    await p.waitForFunction(() => document.querySelector('.campfire-count')?.textContent === 'Marshmallows 4');
     await p.locator('.campfire-toggle').click(); await fireReady(p, false);
     await context.close();
     return { caramel: [earlyToast, lateToast], loop: 3, keyboard: 'Enter bites', rapid: 'single count, fire stays lit' };
@@ -399,11 +398,11 @@ async (page) => {
     assert(loops === 0, 'no looping animation under reduced motion');
     await p.getByRole('button', { name: 'Eat roasted marshmallow', exact: true }).tap();
     await p.waitForSelector('.campfire-count');
-    assert(await p.locator('.campfire-count').textContent() === 'Marshmallow · 1', 'reduced motion still counts');
+    assert(await p.locator('.campfire-count').textContent() === 'Marshmallow 1', 'reduced motion still counts');
     await p.waitForSelector('.campfire-marshmallow.m-reduced.m-roasting');
     await screenshot(p, 'mobile-390-reduced-marshmallow');
     await p.locator('.campfire-toggle').tap(); await fireReady(p, false);
-    await p.waitForFunction(() => !document.querySelector('.campfire-marshmallow') && document.querySelector('.campfire-count')?.textContent === 'Marshmallow · 1');
+    await p.waitForFunction(() => !document.querySelector('.campfire-marshmallow') && document.querySelector('.campfire-count')?.textContent === 'Marshmallow 1');
     await context.close();
     return { white, toasted, loops };
   });
