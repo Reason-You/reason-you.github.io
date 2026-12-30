@@ -25,7 +25,7 @@ export default function Footer({ lastUpdated }: FooterProps) {
 
   return (
     <footer className="border-t border-neutral-200/50 bg-neutral-50/50 dark:bg-neutral-900/50 dark:border-neutral-700/50">
-      <div className="relative mx-auto max-w-[88rem] px-4 sm:px-6 lg:px-8 xl:py-1">
+      <div className="relative mx-auto max-w-[92rem] px-4 sm:px-6 lg:px-8 xl:py-1">
         <SkyLocationControls
           observation={observation}
           attribution={(

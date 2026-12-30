@@ -1,4 +1,6 @@
-Hello! I’m You Li. You can also call me **Reason**, since my Chinese name 李由 and 理由 ("reason") are both pronounced *Lǐ Yóu*. I am a Ph.D. student in AI at the [School of Data Science](https://sds.fudan.edu.cn), Fudan University, under the supervision of [Prof. Siming Chen](http://simingchen.me) in the [FDU-VIS Lab](https://fduvis.net).
+Hello! I’m You Li. You can call me **Reason**, since my name 李由 and 理由 ("reason") are both pronounced *Lǐ Yóu*.
+
+I am a Ph.D. student in AI at the [School of Data Science](https://sds.fudan.edu.cn), Fudan University, under the supervision of [Prof. Siming Chen](http://simingchen.me) in the [FDU-VIS Lab](https://fduvis.net).
 
 My current research interests focus on LLM-based multi-agent systems, social simulation, and visual analytics, with a core belief in ***simulating humans with agents and letting humans gain insight from the simulation.***
 
