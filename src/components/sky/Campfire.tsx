@@ -35,9 +35,10 @@ interface Ember {
   path: number;
 }
 
-export default function Campfire({ camera, dragging, skyRef }: {
+export default function Campfire({ camera, dragging, suppressDirectionTracking = false, skyRef }: {
   camera: Camera | null;
   dragging: boolean;
+  suppressDirectionTracking?: boolean;
   skyRef: RefObject<HTMLDivElement | null>;
 }) {
   const [session, dispatch] = useReducer(campfireReducer, INITIAL_CAMPFIRE);
@@ -208,10 +209,10 @@ export default function Campfire({ camera, dragging, skyRef }: {
 
   useEffect(() => {
     const facing = observationFacing(view);
-    if (!fireOn || dragging || !pageVisible || !camera || !facing || directions.includes(facing)) return;
+    if (!fireOn || dragging || suppressDirectionTracking || !pageVisible || !camera || !facing || directions.includes(facing)) return;
     const timer = window.setTimeout(() => dispatch({ type: 'look', facing }), OBSERVATION_DWELL_MS);
     return () => window.clearTimeout(timer);
-  }, [fireOn, dragging, pageVisible, camera, view, directions]);
+  }, [fireOn, dragging, suppressDirectionTracking, pageVisible, camera, view, directions]);
 
   useEffect(() => {
     if (!directions.length) return;

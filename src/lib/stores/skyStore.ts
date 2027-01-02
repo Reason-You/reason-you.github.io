@@ -30,6 +30,7 @@ interface SkyStore {
   skyLookMode: SkyLookMode;
   setSkyLookMode: (mode: SkyLookMode) => void;
   previewShanghaiTonight: () => void;
+  setShowerTime: (timestampMs: number) => void;
   backToLive: () => void;
   /** Added once to the live clock or fixed preview epoch. */
   timeOffsetMs: number;
@@ -151,6 +152,16 @@ export const useSkyStore = create<SkyStore>((set, get) => ({
     });
     set({ dateOverride, timeOffsetMs: 0,
       skyLookMode: "ideal", nightPreview: true });
+  },
+  setShowerTime: (timestampMs) => {
+    const state = get();
+    replaceSkyQuery(params => {
+      params.set("skyUtc", new Date(timestampMs).toISOString());
+      params.delete("sky");
+      params.delete("skyNight");
+      if (state.destination) params.set("skyPreview", state.destination.id);
+    });
+    set({ dateOverride: timestampMs, timeOffsetMs: 0, nightPreview: state.destination ? state.nightPreview : true });
   },
   backToLive: () => {
     const state = get();

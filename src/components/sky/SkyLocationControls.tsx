@@ -51,6 +51,19 @@ export function StarsAboveLocationControls() {
     toggleDetails();
     trigger.current?.focus();
   };
+  useEffect(() => {
+    if (!detailsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      toggleDetails();
+      trigger.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [detailsOpen, toggleDetails]);
   const openTonightPreview = () => {
     previewShanghaiTonight();
     if (detailsOpen) toggleDetails();
@@ -61,8 +74,7 @@ export function StarsAboveLocationControls() {
   const lightsOff = skyLookMode === 'ideal';
 
   return (
-    <div className="stars-above-location" data-destination-id={destination?.id ?? observer.source}
-      onKeyDown={event => { if (event.key === 'Escape' && detailsOpen) closeDetails(); }}>
+    <div className="stars-above-location" data-destination-id={destination?.id ?? observer.source}>
       <div className="stars-above-clock">
         {time && <time dateTime={time.dateTime} title={timeZone}>{timeLabel}, {time.text}</time>}
       </div>

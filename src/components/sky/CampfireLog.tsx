@@ -2,14 +2,26 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { Sparkles } from 'lucide-react';
 import { ACHIEVEMENTS, type AchievementId } from '@/lib/achievements/definitions';
 import { useAchievementStore } from '@/lib/stores/achievementStore';
 import AchievementIcon from './AchievementIcon';
 import './campfire-log.css';
 
-export default function CampfireLog({ skyHeight, onOpenChange }: {
+export default function CampfireLog({
+  skyHeight,
+  onOpenChange,
+  showerPreviewLabel,
+  showerActive = false,
+  onWatchMeteorShower,
+  onStopMeteorShower,
+}: {
   skyHeight?: number;
   onOpenChange?: (open: boolean) => void;
+  showerPreviewLabel?: string | null;
+  showerActive?: boolean;
+  onWatchMeteorShower?: () => void;
+  onStopMeteorShower?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<AchievementId | null>(null);
@@ -34,7 +46,11 @@ export default function CampfireLog({ skyHeight, onOpenChange }: {
       if (!wrapper.current?.contains(event.target as Node)) close();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      close();
     };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape, true);
@@ -79,7 +95,9 @@ export default function CampfireLog({ skyHeight, onOpenChange }: {
       <AnimatePresence>
         {open && (
           <motion.div ref={panel} id={`${id}-panel`} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`}
-            className="campfire-log" style={skyHeight ? { maxHeight: Math.min(440, skyHeight * 0.65) } : undefined}
+            className="campfire-log"
+            data-compact={skyHeight !== undefined && skyHeight < 680 ? 'true' : undefined}
+            style={skyHeight ? { maxHeight: Math.min(440, skyHeight * 0.65) } : undefined}
             initial={{ opacity: 0, y: reduced ? 0 : -3 }} animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: reduced ? 0 : -3 }} transition={{ duration: reduced ? 0 : 0.18 }}>
             <header className="campfire-log-header">
@@ -110,7 +128,7 @@ export default function CampfireLog({ skyHeight, onOpenChange }: {
                       onClick={() => selectDiscovery(achievement.id)}>
                       <AchievementIcon icon={achievement.icon} />
                       {achievement.type === 'quantity' && <span className="campfire-discovery-count">{achievement.milestone}</span>}
-                      <span>{achievement.name}</span>
+                      <span className="campfire-discovery-name">{achievement.name}</span>
                     </button>
                   ) : (
                     <button
@@ -126,6 +144,35 @@ export default function CampfireLog({ skyHeight, onOpenChange }: {
                 </li>
               ))}
             </ul>
+            {unlockedCount === ACHIEVEMENTS.length && (
+              <footer className="campfire-log-footer">
+                <p className="campfire-log-complete-note">
+                  All 15 found. I owe you a real marshmallow.
+                </p>
+                {onWatchMeteorShower && (
+                  <button
+                    type="button"
+                    className="campfire-log-shower-action"
+                    onClick={() => {
+                      if (showerActive) {
+                        onStopMeteorShower?.();
+                      } else {
+                        setOpen(false);
+                        onWatchMeteorShower();
+                      }
+                    }}
+                  >
+                    <span className="campfire-log-shower-primary">
+                      <Sparkles size={14} strokeWidth={1.6} aria-hidden="true" />
+                      <span>{showerActive ? 'Stop meteor shower' : 'Watch a meteor shower'}</span>
+                    </span>
+                    {!showerActive && showerPreviewLabel && (
+                      <span className="campfire-log-shower-meta">{showerPreviewLabel}</span>
+                    )}
+                  </button>
+                )}
+              </footer>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

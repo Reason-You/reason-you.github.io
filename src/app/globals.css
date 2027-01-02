@@ -650,12 +650,14 @@ html.dark .sky-location-popover {
   transition: opacity 400ms ease;
 }
 
-.look-up-sky[data-trails-active] [data-meteor-background] {
+.look-up-sky[data-trails-active] [data-meteor-background],
+.look-up-sky[data-shower-active] [data-meteor-background] {
   opacity: 0;
   transition: none;
 }
 
-.look-up-trails {
+.look-up-trails,
+.look-up-shower {
   pointer-events: none;
 }
 
@@ -783,7 +785,59 @@ html.dark .sky-location-popover {
   margin-inline-start: 12px;
 }
 
+.sky-shower-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sky-shower-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sky-shower-name {
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.sky-shower-meta {
+  color: var(--neutral-500);
+  font-weight: 400;
+}
+
+.sky-shower-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sky-shower-next {
+  color: var(--accent);
+}
+
+.sky-shower-next-short {
+  display: none;
+}
+
+.sky-shower-stop {
+  color: var(--neutral-600);
+}
+
 @media (max-width: 639px) {
+  .sky-shower-controls {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .sky-shower-actions { gap: 4px; }
+  .sky-shower-next-full { display: none; }
+  .sky-shower-next-short { display: inline; }
   .sky-tool-button { font-size: 12.5px; }
   .sky-time-offset { gap: 6px; margin-inline-start: 6px; }
   .sky-time-travel[data-reduced] .sky-time-offset { display: contents; }

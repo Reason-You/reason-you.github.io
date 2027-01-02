@@ -1149,25 +1149,41 @@ async page => {
       const hintCopy = await p.locator('.campfire-log-selection').innerText();
       assert(hintCopy.includes('HINT') && hintCopy.includes('Polaris') && !hintCopy.includes('QUIET') && !hintCopy.includes('???'),
         `CampfireLog locked selection shows crisp HINT without redundant ???: ${hintCopy}`);
-      const readAccentSelection = el => {
+      const readCleanSelection = (el, isUnlocked) => {
         const s = getComputedStyle(el);
+        const textTarget = isUnlocked ? el.querySelector('.campfire-discovery-name') : el;
+        const ts = getComputedStyle(textTarget);
+        const icon = isUnlocked ? el.querySelector('.achievement-icon') : null;
         const probe = document.createElement('div');
-        probe.style.backgroundColor = 'color-mix(in srgb, #e4b976 12%, transparent)';
-        probe.style.boxShadow = 'inset 3px 0px 0px #e4b976';
+        probe.style.color = '#e4b976';
         document.body.appendChild(probe);
-        const expected = { bg: getComputedStyle(probe).backgroundColor, boxShadow: getComputedStyle(probe).boxShadow };
+        const accentRgb = getComputedStyle(probe).color;
         probe.remove();
+        const transparent = s.backgroundColor === 'rgba(0, 0, 0, 0)' || s.backgroundColor === 'transparent';
+        const noStripe = s.boxShadow === 'none' && s.borderLeftWidth === '0px';
+        const underlined = ts.textDecorationLine.includes('underline');
+        const accentUsed = isUnlocked ? (icon && getComputedStyle(icon).color === accentRgb) : (s.color === accentRgb);
         return {
           pressed: el.getAttribute('aria-pressed'),
           boxShadow: s.boxShadow,
           bg: s.backgroundColor,
-          expected,
-          matches: el.getAttribute('aria-pressed') === 'true' && s.boxShadow === expected.boxShadow && s.backgroundColor === expected.bg,
+          fontWeight: s.fontWeight,
+          decoration: ts.textDecorationLine,
+          accentUsed,
+          matches: el.getAttribute('aria-pressed') === 'true' && transparent && noStripe && s.fontWeight === '500' && underlined && Boolean(accentUsed),
         };
       };
-      const lockedStyle = await fourthLocked.evaluate(readAccentSelection);
-      assert(lockedStyle.matches,
-        `selected locked CampfireLog row matches exact 3px inset accent bar and 12% accent tint: ${JSON.stringify(lockedStyle)}`);
+      const lockedStyle = await fourthLocked.evaluate(el => ({
+        pressed: el.getAttribute('aria-pressed'),
+        boxShadow: getComputedStyle(el).boxShadow,
+        bg: getComputedStyle(el).backgroundColor,
+        fontWeight: getComputedStyle(el).fontWeight,
+        decoration: getComputedStyle(el).textDecorationLine,
+        color: getComputedStyle(el).color,
+      }));
+      const lockedAccent = await fourthLocked.evaluate(readCleanSelection, false);
+      assert(lockedAccent.matches,
+        `selected locked CampfireLog row uses zero-block underlined typography with accent tint: ${JSON.stringify({ lockedStyle, lockedAccent })}`);
       await p.keyboard.press('Escape');
       await advance(p, 200);
       const polarisBtn = p.getByRole('button', { name: /Polaris/ });
@@ -1175,14 +1191,15 @@ async page => {
       await p.keyboard.press('Enter');
       await advance(p, 250);
       assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-pin') === '1'), 'pinning stores pin key');
-      // Verify exact 3px inset accent bar and 12% accent tint on unlocked selected row as well (with pointer away)
+      // Verify zero-block underlined typography and accent icon on unlocked selected row (with pointer away)
       await p.locator('.campfire-log-trigger').click();
       await p.mouse.move(10, 10);
       await p.waitForTimeout(260);
       const unlockedRow = p.locator('.campfire-discovery').first();
-      const unlockedStyle = await unlockedRow.evaluate(readAccentSelection);
+      const unlockedStyle = await unlockedRow.evaluate(readCleanSelection, true);
       assert(unlockedStyle.matches,
-        `selected unlocked CampfireLog row matches exact 3px inset accent bar and 12% accent tint: ${JSON.stringify(unlockedStyle)}`);
+        `selected unlocked CampfireLog row uses zero-block underlined typography with accent icon: ${JSON.stringify(unlockedStyle)}`);
+      assert(await p.locator('.campfire-log-footer').count() === 0, 'completion footer stays hidden below 15/15');
       await p.keyboard.press('Escape');
       await advance(p, 200);
       await p.reload();
@@ -1272,6 +1289,582 @@ async page => {
       assert((await text(p)).includes('Tap a bright star.'), `mobile after dragging away from campfire shows Tap a bright star.: ${(await text(p)).join(' | ')}`);
       report.checks.push({ case: 'mobile drag-away surfaces Tap a bright star.' });
     } finally { await c.close(); }
+  }
+
+  // 25. 15/15 completion footer + 100-year astronomical meteor shower (animated + reduced-motion static + 2126)
+  {
+    const allIds = [
+      'a-taste-of-the-stars',
+      'make-a-wish-at-the-marshmallowids',
+      'four-skies-one-campfire',
+      'the-star-that-stayed',
+      'until-the-stars-fade',
+      'drawing-in-starlight',
+      'cosmic-roaster',
+      'still-hungry',
+      'phd-in-marshmallows',
+      'the-answer-was-marshmallows',
+      '64-bit-sugar-rush',
+      'three-quarters-still-here',
+      '88-constellations-one-campfire',
+      'just-one-more',
+      'at-the-end-of-the-universe',
+    ];
+    const unlockedAll = Object.fromEntries(allIds.map(id => [id, '2027-01-02T00:00:00.000Z']));
+    const fullRecord = JSON.stringify({ version: 1, unlocked: unlockedAll, recentId: 'at-the-end-of-the-universe' });
+
+    const { c, p } = await open({
+      path: '/stars-above/?skydebug=1&skyUtc=2126-01-02T12%3A00%3A00Z',
+      utc: '2126-01-02T12:00:00Z',
+      storage: { 'stars-above-achievements-v1': fullRecord },
+    });
+    try {
+      await advance(p, 400);
+      await p.locator('.campfire-log-trigger').click();
+      await advance(p, 250);
+      const footerText = await p.locator('.campfire-log-footer').innerText();
+      assert(footerText.includes('All 15 found. I owe you a real marshmallow.'),
+        `15/15 footer shows approved completion note: ${footerText}`);
+      assert(footerText.includes('Watch a meteor shower') && footerText.includes('Quadrantids,') && !footerText.includes('·'),
+        `15/15 footer previews upcoming 2126 Quadrantids shower cleanly without middle-dot: ${footerText}`);
+
+      await p.locator('.campfire-log-shower-action').click();
+      await advance(p, 900);
+      await p.waitForTimeout(240);
+      assert(await p.locator('.campfire-log').count() === 0, 'starting meteor shower closes Campfire Log');
+      assert(await p.locator('.look-up-sky[data-shower-active]').count() === 1, 'look-up-sky marks data-shower-active');
+      const bgOpacity = await p.locator('[data-meteor-background]').evaluate(el => getComputedStyle(el).opacity);
+      assert(bgOpacity === '0', `decorative MeteorBackground hides during active shower: ${bgOpacity}`);
+      const statusInfo = await p.locator('.sky-shower-status').evaluate(el => ({
+        text: el.textContent || '',
+        name: el.querySelector('.sky-shower-name')?.textContent || '',
+        meta: el.querySelector('.sky-shower-meta')?.textContent || '',
+      }));
+      assert(statusInfo.name === 'Quadrantids' && (statusInfo.meta === '300×' || statusInfo.meta === '600×') && !statusInfo.text.includes('·'),
+        `shower HUD displays separate name & speed spans without middle-dot: ${JSON.stringify(statusInfo)}`);
+      const urlAfterStart = p.url();
+      assert(urlAfterStart.includes('skyUtc=2126-01-0'), `URL jumps to 2126 Quadrantids window: ${urlAfterStart}`);
+      assert((await text(p)).length === 0, 'discovery hints stay suppressed during shower');
+      await advance(p, 1200);
+      const sampleShowerCanvas = () => p.locator('.look-up-shower').evaluate(canvas => {
+        const ctx = canvas.getContext('2d');
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let lit = 0, sumX = 0, sumY = 0;
+        const w = canvas.width;
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 10) {
+            const idx = (i - 3) >> 2;
+            lit += 1;
+            sumX += idx % w;
+            sumY += Math.floor(idx / w);
+          }
+        }
+        return { lit, cx: lit ? Math.round(sumX / lit) : 0, cy: lit ? Math.round(sumY / lit) : 0 };
+      });
+      const frameA = await sampleShowerCanvas();
+      await advance(p, 600);
+      const frameB = await sampleShowerCanvas();
+      assert(frameA.lit > 40 && frameB.lit > 40 && (frameA.lit !== frameB.lit || frameA.cx !== frameB.cx || frameA.cy !== frameB.cy),
+        `shower overlay canvas animates live streaks & radiant: ${JSON.stringify({ frameA, frameB })}`);
+
+      // Coordinated Escape stacking: with location details + Campfire Log both open during shower,
+      // 1st Escape closes ONLY Campfire Log, 2nd Escape closes ONLY location details (shower keeps playing).
+      await p.locator('.stars-above-place').click();
+      await advance(p, 120);
+      await p.locator('.campfire-log-trigger').click();
+      await advance(p, 200);
+      assert(await p.locator('.stars-above-location-sheet').isVisible() && await p.locator('.campfire-log').isVisible(),
+        'both location details and Campfire Log open cleanly during shower');
+      await p.keyboard.press('Escape');
+      await advance(p, 200);
+      await p.waitForTimeout(260);
+      await advance(p, 200);
+      const afterFirstEscape = {
+        triggerExpanded: await p.locator('.campfire-log-trigger').getAttribute('aria-expanded'),
+        logClosedOrFaded: (await p.locator('.campfire-log').count()) === 0 ||
+          Number(await p.locator('.campfire-log').evaluate(el => getComputedStyle(el).opacity)) === 0,
+        sheetVisible: await p.locator('.stars-above-location-sheet').isVisible(),
+      };
+      assert(afterFirstEscape.triggerExpanded === 'false' && afterFirstEscape.logClosedOrFaded && afterFirstEscape.sheetVisible,
+        `1st Escape closes ONLY Campfire Log while keeping location details open: ${JSON.stringify(afterFirstEscape)}`);
+      await p.keyboard.press('Escape');
+      await advance(p, 150);
+      assert(!(await p.locator('.stars-above-location-sheet').isVisible()), '2nd Escape closes location details');
+      assert(await p.locator('.look-up-sky[data-shower-active]').count() === 1, '2nd Escape keeps meteor shower active');
+
+      // Next shower button advances cleanly from 2126 Quadrantids -> 2126 Lyrids
+      await p.locator('.sky-shower-next').click();
+      await advance(p, 900);
+      const nextStatus = await p.locator('.sky-shower-status').innerText();
+      assert(nextStatus.includes('Lyrids'), `Next shower advances to Lyrids: ${nextStatus}`);
+
+      // Natural settlement while dragging preserves pointer capture, settles to composite, commits URL on release,
+      // and supports Next from settlement -> Done -> Back to live.
+      const skyBox = await p.locator('.look-up-sky').boundingBox();
+      const dragX = skyBox.x + skyBox.width * 0.5;
+      const dragY = skyBox.y + skyBox.height * 0.45;
+      await advance(p, 11_000);
+      await p.mouse.move(dragX, dragY);
+      await p.mouse.down();
+      await p.mouse.move(dragX + 60, dragY - 25, { steps: 4 });
+      await advance(p, 200);
+      assert(await p.locator('.look-up-sky[data-view-dragging]').count() === 1, 'active drag engaged before settlement');
+      // Advance across natural settlement while pointer remains down
+      for (let step = 0; step < 6; step += 1) await advance(p, 1500);
+      assert(await p.locator('.look-up-sky[data-view-dragging]').count() === 1, 'natural settlement preserves active drag without dropping pointer');
+      const settledMeta = (await p.locator('.sky-shower-meta').innerText()).trim();
+      const settledMatch = settledMeta.match(/^(\d+)\s+meteors?$/);
+      assert(settledMatch && Number(settledMatch[1]) > 0, `settled HUD reports positive visible meteor count: ${settledMeta}`);
+      assert((await p.locator('.sky-shower-stop').innerText()).trim() === 'Done', 'settled button switches to Done');
+      // Continue moving pointer after settlement to verify drag stays alive
+      await p.mouse.move(dragX + 140, dragY - 50, { steps: 4 });
+      await advance(p, 120);
+      const urlBeforeRelease = await p.evaluate(() => new URL(location.href).searchParams.get('skyUtc'));
+      await p.mouse.up();
+      await advance(p, 250);
+      const urlAfterRelease = await p.evaluate(() => new URL(location.href).searchParams.get('skyUtc'));
+      assert(urlAfterRelease && urlAfterRelease !== urlBeforeRelease,
+        `releasing drag after settlement commits final shower skyUtc (${urlBeforeRelease} -> ${urlAfterRelease})`);
+      // Next from settled state launches next annual shower (Eta Aquariids / SDA)
+      await p.locator('.sky-shower-next').click();
+      await advance(p, 900);
+      const afterSettledNext = (await p.locator('.sky-shower-name').innerText()).trim();
+      assert(afterSettledNext !== 'Lyrids', `Next from settled composite advances to next shower: ${afterSettledNext}`);
+      // Second Escape (with details closed) stops shower and shows Back to live
+      await p.keyboard.press('Escape');
+      await advance(p, 250);
+      assert(await p.locator('.look-up-sky[data-shower-active]').count() === 0, 'Escape stops meteor shower cleanly');
+      assert(await p.locator('.sky-time-return').isVisible(), 'Back to live button appears after stopping shower');
+      await p.locator('.sky-time-return').click();
+      await advance(p, 250);
+      assert(await p.evaluate(() => !new URL(location.href).searchParams.has('skyUtc')), 'Back to live clears skyUtc cleanly');
+      report.checks.push({ case: '15/15 shower: 2126 QUA->LYR tour, Escape precedence, drag across settlement, Next from settled & Back to live' });
+    } finally { await c.close(); }
+
+    // Mobile 375x667 Southern Delta Aquariids (longest name, South-facing): zero HUD overlap during playback & settlement, real Stop/Done clicks
+    {
+      const { c: cMob, p: pMob } = await open({
+        path: '/stars-above/?skydebug=1&skyUtc=2026-07-01T12%3A00%3A00Z',
+        utc: '2026-07-01T12:00:00Z',
+        mobile: true,
+        width: 375,
+        height: 667,
+        storage: { 'stars-above-achievements-v1': fullRecord },
+      });
+      try {
+        await advance(pMob, 400);
+        await pMob.locator('.campfire-log-trigger').click();
+        await advance(pMob, 250);
+        await pMob.locator('.campfire-log-shower-action').click();
+        await advance(pMob, 1000);
+        const checkMobileHud = async (phase) => {
+          const geom = await pMob.evaluate(() => {
+            const left = document.querySelector('.sky-shower-controls')?.getBoundingClientRect();
+            const actions = document.querySelector('.sky-shower-actions')?.getBoundingClientRect();
+            const right = document.querySelector('.sky-view-controls')?.getBoundingClientRect();
+            const stopBtn = document.querySelector('.sky-shower-stop');
+            const nextBtn = document.querySelector('.sky-shower-next');
+            const hitCheck = (el) => {
+              if (!el) return false;
+              const r = el.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return Boolean(hit && (hit === el || el.contains(hit)));
+            };
+            return {
+              left: left ? { x: left.x, y: left.y, width: left.width, height: left.height } : null,
+              actions: actions ? { x: actions.x, y: actions.y, width: actions.width, height: actions.height } : null,
+              right: right ? { x: right.x, y: right.y, width: right.width, height: right.height } : null,
+              stopHit: hitCheck(stopBtn),
+              nextHit: hitCheck(nextBtn),
+              overflow: document.documentElement.scrollWidth > window.innerWidth,
+            };
+          });
+          assert(disjoint(geom.left, geom.right) && disjoint(geom.actions, geom.right) && geom.stopHit && geom.nextHit && !geom.overflow,
+            `375px SDA ${phase} HUD has zero overlap and unobstructed hit targets: ${JSON.stringify(geom)}`);
+        };
+        await checkMobileHud('playback');
+        // Advance through full 12s exposure + train decay to settled state
+        for (let step = 0; step < 12; step += 1) await advance(pMob, 1500);
+        assert((await pMob.locator('.sky-shower-stop').innerText()).trim() === 'Done', '375px SDA reaches settled Done state');
+        await checkMobileHud('settled');
+        await pMob.locator('.sky-shower-stop').click();
+        await advance(pMob, 250);
+        assert(await pMob.locator('.look-up-sky[data-shower-active]').count() === 0, 'real click on 375px settled Done exits shower cleanly');
+        report.checks.push({ case: '375px mobile SDA HUD disjoint & unobstructed Stop/Done in playback and settlement' });
+
+        // Immediately face away (North) before meteors spawn, settle, then turn South toward the SDA radiant
+        await pMob.locator('.campfire-log-trigger').click();
+        await advance(pMob, 200);
+        await pMob.locator('.campfire-log-shower-action').click();
+        await pMob.waitForTimeout(240);
+        for (let k = 0; k < 4; k += 1) {
+          const aria = (await pMob.locator('.sky-direction-trigger').getAttribute('aria-label')) || '';
+          if (aria.startsWith('Facing North,')) break;
+          await pMob.locator('.sky-direction-trigger').click();
+          await advance(pMob, 80);
+        }
+        // Cancel the auto-pan so camera stays on North throughout playback
+        await pMob.locator('.sky-direction-trigger').click();
+        await advance(pMob, 60);
+        for (let k = 0; k < 4; k += 1) {
+          const aria = (await pMob.locator('.sky-direction-trigger').getAttribute('aria-label')) || '';
+          if (aria.startsWith('Facing North,')) break;
+          await pMob.locator('.sky-direction-trigger').click();
+          await advance(pMob, 60);
+        }
+        for (let step = 0; step < 12; step += 1) await advance(pMob, 1500);
+        const awayCount = Number(((await pMob.locator('.sky-shower-meta').innerText()).trim().match(/^(\d+)/) || [0, 0])[1]);
+        // Turn South where the SDA radiant & stacked traces live
+        for (let k = 0; k < 4; k += 1) {
+          const aria = (await pMob.locator('.sky-direction-trigger').getAttribute('aria-label')) || '';
+          if (aria.startsWith('Facing South,')) break;
+          await pMob.locator('.sky-direction-trigger').click();
+          await advance(pMob, 100);
+        }
+        const exploredCount = Number(((await pMob.locator('.sky-shower-meta').innerText()).trim().match(/^(\d+)/) || [0, 0])[1]);
+        assert(exploredCount > awayCount,
+          `settled meteor count updates live when exploring newly revealed traces (${awayCount} -> ${exploredCount})`);
+        report.checks.push({ case: 'settled meteor count updates live as newly visible traces enter view' });
+      } finally { await cMob.close(); }
+    }
+
+    // Animated Random sky during playback commits exact verified astronomical-night instant & preserves across reload
+    {
+      const { c: cAnimRand, p: pAnimRand } = await open({
+        path: '/stars-above/?skydebug=1&skyUtc=2026-04-01T12%3A00%3A00Z',
+        utc: '2026-04-01T12:00:00Z',
+        storage: { 'stars-above-achievements-v1': fullRecord },
+      });
+      try {
+        await advance(pAnimRand, 400);
+        await pAnimRand.locator('.campfire-log-trigger').click();
+        await advance(pAnimRand, 200);
+        await pAnimRand.locator('.campfire-log-shower-action').click();
+        await pAnimRand.waitForTimeout(240);
+        await advance(pAnimRand, 4500);
+        const preClickMinuteIso = await pAnimRand.locator('.stars-above-clock time').getAttribute('datetime');
+        await pAnimRand.getByRole('button', { name: /Random sky/ }).click();
+        await advance(pAnimRand, 500);
+        const stateAfter = await pAnimRand.evaluate(() => ({
+          showerActive: document.querySelector('.look-up-sky')?.hasAttribute('data-shower-active'),
+          skyUtc: new URL(location.href).searchParams.get('skyUtc'),
+          sunAlt: window.__sky?.snapshot?.sunAltitude ?? null,
+          snapshotIso: window.__sky?.snapshot?.date ? new Date(window.__sky.snapshot.date).toISOString() : null,
+          clockText: (document.querySelector('.stars-above-clock')?.textContent || '').trim(),
+        }));
+        const deltaFromPreClickMs = preClickMinuteIso && stateAfter.skyUtc
+          ? Math.abs(Date.parse(stateAfter.skyUtc) - Date.parse(preClickMinuteIso))
+          : Infinity;
+        assert(!stateAfter.showerActive && stateAfter.skyUtc && stateAfter.sunAlt !== null && stateAfter.sunAlt <= -18 && deltaFromPreClickMs <= 120_000,
+          `animated Random sky picks true astronomical night (<= -18 deg) matching pre-click clock: ${JSON.stringify({ preClickMinuteIso, deltaFromPreClickMs, stateAfter })}`);
+        assert(stateAfter.snapshotIso === stateAfter.skyUtc,
+          `rendered snapshot matches committed URL skyUtc exactly: ${JSON.stringify(stateAfter)}`);
+        await pAnimRand.reload();
+        await pAnimRand.waitForSelector('.look-up-sky');
+        await advance(pAnimRand, 450);
+        const stateReloaded = await pAnimRand.evaluate(() => ({
+          skyUtc: new URL(location.href).searchParams.get('skyUtc'),
+          sunAlt: window.__sky?.snapshot?.sunAltitude ?? null,
+          clockText: (document.querySelector('.stars-above-clock')?.textContent || '').trim(),
+        }));
+        assert(stateReloaded.skyUtc === stateAfter.skyUtc && stateReloaded.clockText === stateAfter.clockText &&
+          stateReloaded.sunAlt !== null && stateReloaded.sunAlt <= -18,
+          `reload after animated Random sky preserves exact skyUtc, clock & astronomical night: ${JSON.stringify({ stateAfter, stateReloaded })}`);
+        report.checks.push({ case: 'animated Random sky during shower commits exact pre-click astronomical night instant across reload' });
+      } finally { await cAnimRand.close(); }
+    }
+
+    // Mid-playback reduced-motion toggle and visibilitychange stop animated shower cleanly
+    {
+      const { c: cMid, p: pMid } = await open({
+        path: '/stars-above/?skydebug=1&skyUtc=2027-01-02T12%3A00%3A00Z',
+        utc: '2027-01-02T12:00:00Z',
+        storage: { 'stars-above-achievements-v1': fullRecord },
+      });
+      try {
+        await advance(pMid, 400);
+        await pMid.locator('.campfire-log-trigger').click();
+        await advance(pMid, 200);
+        await pMid.locator('.campfire-log-shower-action').click();
+        await advance(pMid, 1200);
+        await pMid.emulateMedia({ reducedMotion: 'reduce' });
+        await advance(pMid, 200);
+        assert(await pMid.locator('.look-up-sky[data-shower-active]').count() === 0, 'mid-playback reduced-motion change stops animated shower');
+
+        // Re-enable motion, start shower again, and simulate tab hidden (visibilitychange)
+        await pMid.emulateMedia({ reducedMotion: 'no-preference' });
+        await advance(pMid, 150);
+        await pMid.locator('.campfire-log-trigger').click();
+        await advance(pMid, 200);
+        await pMid.locator('.campfire-log-shower-action').click();
+        await advance(pMid, 1200);
+        await pMid.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await advance(pMid, 200);
+        assert(await pMid.locator('.look-up-sky[data-shower-active]').count() === 0, 'tab hide (visibilitychange) stops animated shower');
+        report.checks.push({ case: 'mid-playback reduced-motion and visibilitychange cleanly stop animated shower' });
+      } finally { await cMid.close(); }
+    }
+
+    // Light-theme CampfireLog zero-block selection styling & dark-gold accent tint
+    {
+      const { c: cLight, p: pLight } = await open({
+        theme: 'light',
+        storage: { 'stars-above-achievements-v1': JSON.stringify({ version: 1, unlocked: { 'the-star-that-stayed': '2027-01-02T00:00:00.000Z' }, recentId: 'the-star-that-stayed' }) },
+      });
+      try {
+        await advance(pLight, 400);
+        await pLight.locator('.campfire-log-trigger').click();
+        await pLight.mouse.move(10, 10);
+        await pLight.waitForTimeout(260);
+        const lightCheck = await pLight.evaluate(() => {
+          const checkRow = (el, isUnlocked) => {
+            const s = getComputedStyle(el);
+            const textEl = isUnlocked ? el.querySelector('.campfire-discovery-name') : el;
+            const ts = getComputedStyle(textEl);
+            const icon = isUnlocked ? el.querySelector('.achievement-icon') : null;
+            const transparent = s.backgroundColor === 'rgba(0, 0, 0, 0)' || s.backgroundColor === 'transparent';
+            const noStripe = s.boxShadow === 'none' && s.borderLeftWidth === '0px';
+            const underlined = ts.textDecorationLine.includes('underline');
+            const accentColor = isUnlocked ? getComputedStyle(icon).color : s.color;
+            return { transparent, noStripe, underlined, accentColor, weight: s.fontWeight };
+          };
+          const unlocked = checkRow(document.querySelector('.campfire-discovery'), true);
+          const lockedBtn = document.querySelector('.campfire-discovery-locked');
+          lockedBtn.click();
+          return { unlocked, lockedClicked: true };
+        });
+        await pLight.waitForTimeout(260);
+        const lightLocked = await pLight.locator('.campfire-discovery-locked').first().evaluate(el => {
+          const s = getComputedStyle(el);
+          return {
+            pressed: el.getAttribute('aria-pressed'),
+            transparent: s.backgroundColor === 'rgba(0, 0, 0, 0)' || s.backgroundColor === 'transparent',
+            noStripe: s.boxShadow === 'none' && s.borderLeftWidth === '0px',
+            underlined: s.textDecorationLine.includes('underline'),
+            color: s.color,
+          };
+        });
+        assert(lightCheck.unlocked.transparent && lightCheck.unlocked.noStripe && lightCheck.unlocked.underlined &&
+          lightCheck.unlocked.accentColor === 'rgb(140, 102, 56)' &&
+          lightLocked.pressed === 'true' && lightLocked.transparent && lightLocked.noStripe && lightLocked.underlined &&
+          lightLocked.color === 'rgb(140, 102, 56)',
+          `light-theme CampfireLog keeps zero-block underlined selection with high-contrast #8c6638 accent: ${JSON.stringify({ lightCheck, lightLocked })}`);
+        report.checks.push({ case: 'light-theme CampfireLog zero-block selection & #8c6638 accent contrast' });
+      } finally { await cLight.close(); }
+
+      // Light-theme settled Perseids composite & constellation contrast on #fefffe
+      const { c: cLightShower, p: pLightShower } = await open({
+        theme: 'light',
+        path: '/stars-above/?skydebug=1&skyUtc=2027-08-05T12%3A00%3A00Z&bortle=1',
+        utc: '2027-08-05T12:00:00Z',
+        skipSkyWait: true,
+        storage: { 'stars-above-achievements-v1': fullRecord },
+      });
+      try {
+        await pLightShower.waitForFunction(() => window.__sky?.lightPollution.bortleApprox === 1);
+        await pLightShower.waitForTimeout(400);
+        await pLightShower.clock.pauseAt(new Date(await pLightShower.evaluate(() => Date.now() + 100)));
+        await advance(pLightShower, 400);
+        await pLightShower.locator('.campfire-log-trigger').click();
+        await advance(pLightShower, 200);
+        await pLightShower.locator('.campfire-log-shower-action').click();
+        await pLightShower.waitForTimeout(240);
+        for (let step = 0; step < 12; step += 1) await advance(pLightShower, 1500);
+        const lightMetrics = await pLightShower.locator('.look-up-shower').evaluate(canvas => {
+          const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          const lin = c => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+          const bgL = 0.2126 * lin(254) + 0.7152 * lin(255) + 0.0722 * lin(254);
+          let highContrastPx = 0, maxContrast = 1;
+          for (let i = 0; i < d.length; i += 4) {
+            const a = d[i + 3] / 255;
+            if (a < 0.25) continue;
+            const r = d[i] * a + 254 * (1 - a);
+            const g = d[i + 1] * a + 255 * (1 - a);
+            const b = d[i + 2] * a + 254 * (1 - a);
+            const L = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+            const cr = (bgL + 0.05) / (L + 0.05);
+            if (cr > maxContrast) maxContrast = cr;
+            if (cr >= 2.5) highContrastPx += 1;
+          }
+          return { highContrastPx, maxContrast: Number(maxContrast.toFixed(2)) };
+        });
+        assert(lightMetrics.highContrastPx >= 400 && lightMetrics.maxContrast >= 3.0,
+          `light-theme settled composite renders crisp >= 3:1 traces on #fefffe: ${JSON.stringify(lightMetrics)}`);
+        report.checks.push({ case: 'light-theme settled Perseids composite & constellation contrast on #fefffe', lightMetrics });
+      } finally { await cLightShower.close(); }
+    }
+
+    // 14 -> 15 unlock triggers gentle 5-meteor celebration burst, deferred during Star Trails hold, silent on 15/15 hydration
+    {
+      const fourteenIds = allIds.filter(id => id !== 'the-star-that-stayed');
+      const fourteenRecord = JSON.stringify({
+        version: 1,
+        unlocked: Object.fromEntries(fourteenIds.map(id => [id, '2027-01-02T00:00:00.000Z'])),
+        recentId: 'at-the-end-of-the-universe',
+      });
+      // (a) Silent on initial 15/15 hydration
+      const { c: cHyd, p: pHyd } = await open({ storage: { 'stars-above-achievements-v1': fullRecord } });
+      try {
+        await advance(pHyd, 900);
+        const hydLit = await pHyd.locator('.look-up-shower').evaluate(canvas => {
+          const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 5) lit += 1;
+          return lit;
+        });
+        assert(hydLit === 0, `initial 15/15 hydration stays silent without burst: ${hydLit} px`);
+      } finally { await cHyd.close(); }
+
+      // (b) Live 14 -> 15 transition by pinning Polaris triggers 5-meteor celebration burst
+      const { c: cBurst, p: pBurst } = await open({ storage: { 'stars-above-achievements-v1': fourteenRecord } });
+      try {
+        await advance(pBurst, 500);
+        const polaris = pBurst.getByRole('button', { name: /Polaris/ });
+        await polaris.focus();
+        await pBurst.keyboard.press('Enter');
+        await advance(pBurst, 900);
+        const burstLit = await pBurst.locator('.look-up-shower').evaluate(canvas => {
+          const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 5) lit += 1;
+          return lit;
+        });
+        assert(burstLit > 20, `14->15 transition triggers visible celebration meteor burst: ${burstLit} px`);
+      } finally { await cBurst.close(); }
+
+      // (c) Unlocking 15th achievement while actively holding Star Trails defers burst until release
+      const fourteenNoDawn = JSON.stringify({
+        version: 1,
+        unlocked: Object.fromEntries(allIds.filter(id => id !== 'until-the-stars-fade').map(id => [id, '2027-01-02T00:00:00.000Z'])),
+        recentId: 'at-the-end-of-the-universe',
+      });
+      const { c: cDef, p: pDef } = await open({
+        utc: '2026-01-15T21:45:00Z',
+        storage: { 'stars-above-achievements-v1': fourteenNoDawn },
+      });
+      try {
+        await advance(pDef, 500);
+        const btnBox = await pDef.locator('.sky-time-button').boundingBox();
+        await pDef.mouse.move(btnBox.x + btnBox.width / 2, btnBox.y + btnBox.height / 2);
+        await pDef.mouse.down();
+        await advance(pDef, 5000);
+        const whileHolding = await pDef.evaluate(() => {
+          const rec = JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null');
+          const canvas = document.querySelector('.look-up-shower');
+          const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 5) lit += 1;
+          return { unlocked: Boolean(rec?.unlocked?.['until-the-stars-fade']), lit };
+        });
+        assert(whileHolding.unlocked && whileHolding.lit === 0,
+          `15th unlock during active Star Trails hold defers celebration burst: ${JSON.stringify(whileHolding)}`);
+        await pDef.mouse.up();
+        await advance(pDef, 900);
+        const afterReleaseLit = await pDef.locator('.look-up-shower').evaluate(canvas => {
+          const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 5) lit += 1;
+          return lit;
+        });
+        assert(afterReleaseLit > 20, `deferred 14->15 celebration burst plays after Star Trails release: ${afterReleaseLit} px`);
+        report.checks.push({ case: '14->15 celebration burst: immediate on unlock, deferred during trails hold, silent on hydration' });
+      } finally { await cDef.close(); }
+    }
+
+    // Reduced-motion static radiant chart mode
+    const { c: cRed, p: pRed } = await open({
+      path: '/stars-above/?skydebug=1&skyUtc=2027-01-02T12%3A00%3A00Z',
+      utc: '2027-01-02T12:00:00Z',
+      reduced: true,
+      storage: { 'stars-above-achievements-v1': fullRecord },
+    });
+    try {
+      await advance(pRed, 400);
+      await pRed.locator('.campfire-log-trigger').click();
+      await advance(pRed, 200);
+      await pRed.locator('.campfire-log-shower-action').click();
+      await advance(pRed, 300);
+      const redStatus = await pRed.locator('.sky-shower-status').innerText();
+      assert(redStatus.trim() === 'Quadrantids', `reduced-motion HUD omits speed multiplier: ${redStatus}`);
+      const redStopText = (await pRed.locator('.sky-shower-stop').innerText()).trim();
+      assert(redStopText === 'Done', `reduced-motion button says Done: ${redStopText}`);
+      const staticPaintedPixels = await pRed.locator('.look-up-shower').evaluate(canvas => {
+        const ctx = canvas.getContext('2d');
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let lit = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 10) lit += 1;
+        return lit;
+      });
+      assert(staticPaintedPixels > 80, `reduced-motion shower canvas paints static radiant streaks: ${staticPaintedPixels} lit px`);
+      await pRed.locator('.sky-shower-stop').click();
+      await advance(pRed, 200);
+      assert(await pRed.locator('.look-up-sky[data-shower-active]').count() === 0, 'Done exits reduced-motion shower cleanly');
+      report.checks.push({ case: 'reduced-motion 15/15 shower renders static radiant chart with Done control' });
+    } finally { await cRed.close(); }
+
+    // Random sky during static shower preserves elapsed midpoint time across reload
+    const { c: cRand, p: pRand } = await open({
+      path: '/stars-above/?skydebug=1&skyUtc=2026-07-01T12%3A00%3A00Z',
+      utc: '2026-07-01T12:00:00Z',
+      reduced: true,
+      storage: { 'stars-above-achievements-v1': fullRecord },
+    });
+    try {
+      await advance(pRand, 400);
+      await pRand.locator('.campfire-log-trigger').click();
+      await advance(pRand, 200);
+      await pRand.locator('.campfire-log-shower-action').click();
+      await advance(pRand, 300);
+      const getSkyUtc = () => pRand.evaluate(() => new URL(location.href).searchParams.get('skyUtc'));
+      const expectedMidIso = '2026-07-31T18:00:00.000Z';
+      const urlDuringStatic = await getSkyUtc();
+      assert(urlDuringStatic === expectedMidIso,
+        `static shower writes exact SDA midpoint skyUtc to URL: ${urlDuringStatic}`);
+      await pRand.getByRole('button', { name: /Random sky/ }).click();
+      await advance(pRand, 400);
+      const clockBeforeReload = (await pRand.locator('.stars-above-clock').innerText()).trim();
+      const urlAfterRandom = await getSkyUtc();
+      assert(urlAfterRandom === expectedMidIso,
+        `Random sky keeps static shower midpoint time on URL: ${expectedMidIso} vs ${urlAfterRandom}`);
+      await pRand.reload();
+      await pRand.waitForSelector('.look-up-sky');
+      await advance(pRand, 350);
+      const clockAfterReload = (await pRand.locator('.stars-above-clock').innerText()).trim();
+      const clockDateTime = await pRand.locator('.stars-above-clock time').getAttribute('datetime');
+      assert((await getSkyUtc()) === expectedMidIso && clockAfterReload === clockBeforeReload && clockDateTime === expectedMidIso,
+        `reloading after Random sky preserves exact midpoint clock (${clockBeforeReload} vs ${clockAfterReload}, datetime=${clockDateTime})`);
+      report.checks.push({ case: 'Random sky during static shower preserves midpoint time and clock across reload' });
+    } finally { await cRand.close(); }
+
+    // Compact skyHeight (~540px at 900x693) switches CampfireLog to whole-panel scroll so footer never clips
+    const { c: cCompact, p: pCompact } = await open({
+      width: 900,
+      height: 693,
+      storage: { 'stars-above-achievements-v1': fullRecord },
+    });
+    try {
+      await advance(pCompact, 400);
+      await pCompact.locator('.campfire-log-trigger').click();
+      await advance(pCompact, 250);
+      const compactInfo = await pCompact.locator('.campfire-log').evaluate(el => {
+        const footer = el.querySelector('.campfire-log-footer');
+        const list = el.querySelector('.campfire-discoveries');
+        const cs = getComputedStyle(el);
+        el.scrollTop = el.scrollHeight;
+        const panelRect = el.getBoundingClientRect();
+        const footerRect = footer ? footer.getBoundingClientRect() : null;
+        return {
+          compact: el.getAttribute('data-compact'),
+          overflowY: cs.overflowY,
+          listHeight: list ? list.getBoundingClientRect().height : 0,
+          footerHeight: footerRect ? footerRect.height : 0,
+          footerVisibleAfterScroll: Boolean(footerRect && footerRect.top >= panelRect.top - 1 && footerRect.bottom <= panelRect.bottom + 1),
+        };
+      });
+      assert(compactInfo.compact === 'true' && compactInfo.overflowY === 'auto' &&
+        compactInfo.listHeight > 100 && compactInfo.footerHeight > 50 && compactInfo.footerVisibleAfterScroll,
+        `compact 540px sky viewport uses whole-panel scroll with full reachable footer: ${JSON.stringify(compactInfo)}`);
+      report.checks.push({ case: 'compact 540px skyHeight uses whole-panel scrolling with reachable completion footer' });
+    } finally { await cCompact.close(); }
   }
 
   return report;

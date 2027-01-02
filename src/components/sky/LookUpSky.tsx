@@ -8,6 +8,7 @@ import { selectSkyPollution, useSkyStore } from '@/lib/stores/skyStore';
 import { useLabelStore } from '@/lib/stores/labelStore';
 import { useAchievementStore } from '@/lib/stores/achievementStore';
 import {
+  ACHIEVEMENTS,
   CONSTELLATION_DISCOVERY_COUNT,
   POLARIS_HIP,
   POLARIS_HYG_ID,
@@ -34,14 +35,27 @@ import {
   NIGHT_DEMO_HOLD_MS, NIGHT_TAP_THRESHOLD_MS, SPEED_START, SPEED_MAX, TRAIL_HOLD_MS, TRAIL_FADE_MS,
   TrailBuffer, cameraAtOffset, formatOffset, snapshotAtOffset, speedMultiplier, virtualElapsedMs, zenithAtOffset,
 } from '@/lib/sky/star-trails';
-import TrailControls from './TrailControls';
+import TrailControls, { type ActiveShowerHud } from './TrailControls';
+import { SHANGHAI_TIME_ZONE } from '@/lib/sky/time';
+import {
+  createCompletionCelebrationBurst,
+  createStaticRadiantChart,
+  formatShowerPreviewLabel,
+  generateMeteorShowerSchedule,
+  radiantHorizontalAt,
+  selectNextAnnualShower,
+  selectNextMeteorShower,
+  type MeteorShowerPlan,
+  type ScheduledShowerMeteor,
+} from '@/lib/sky/meteor-shower';
+import { drawMeteorShowerFrame, interpolateSkyView } from '@/lib/sky/meteor-shower-renderer';
 import SkyGuides from './SkyGuides';
 import SkyViewControls from './SkyViewControls';
 import { SkyHintsProvider, useSkyHints } from './SkyHints';
 import { drawSkyGuides } from '@/lib/sky/guides';
 import { horizonScreenY, projectCampfire } from '@/lib/sky/ground';
 import { drawGround } from '@/lib/sky/ground-renderer';
-import { constellationForStarId, constellationHitTargets, readConstellationPreview } from '@/lib/sky/constellations';
+import { CONSTELLATIONS, constellationForStarId, constellationHitTargets, projectConstellation, readConstellationPreview } from '@/lib/sky/constellations';
 import {
   createLookUpCamera, directionName, dragSkyView, hitTestNamedStar, hitTestStar, interactiveStars,
   LOOK_UP_HIT_RADIUS, LOOK_UP_NAMED_SNAP_RADIUS, type InteractiveStar, type SkyView,
@@ -64,6 +78,29 @@ interface RetainedTrailFrame {
   camera: Camera;
   isDark: boolean;
   maxMagnitude: number;
+}
+
+interface ActiveShowerState {
+  mode: 'shower' | 'burst';
+  raf: number;
+  plan: MeteorShowerPlan | null;
+  nextPlan: MeteorShowerPlan | null;
+  hostConstellation: typeof CONSTELLATIONS[number] | null;
+  observer: SkySnapshot['observer'];
+  baseSnapshot: SkySnapshot | null;
+  meteors: ScheduledShowerMeteor[];
+  panStartTs: number | null;
+  panDurationMs: number;
+  panFromView: SkyView;
+  panCancelled: boolean;
+  playStartTs: number | null;
+  lastVirtualMs: number;
+  totalEndSec: number;
+  staticMode: boolean;
+  settled: boolean;
+  pendingTimeCommit: boolean;
+  visibleMeteorIds: Set<number>;
+  onVisibilityChange: (() => void) | null;
 }
 
 function SkyHintActionsBridge({
@@ -111,12 +148,18 @@ export default function LookUpSky() {
   const cityLimit = useSkyStore(state => state.skyLookMode === 'ideal' ? state.pollution.limitingMagnitude : undefined);
   const pollutionRef = useRef(pollution);
   const dateOverride = useSkyStore((state) => state.dateOverride);
+  const destination = useSkyStore((state) => state.destination);
   const detailsOpen = useSkyStore((state) => state.detailsOpen);
   const backToLive = useSkyStore(state => state.backToLive);
+  const setShowerTime = useSkyStore(state => state.setShowerTime);
   const setSnapshotDate = useSkyStore((state) => state.setSnapshotDate);
+  const unlockedCount = useAchievementStore(state => Object.keys(state.record.unlocked).length);
+  const achievementsHydrated = useAchievementStore(state => state.hydrated);
   const [frame, setFrame] = useState<SkyFrame | null>(null);
   const [guidesOpen, setGuidesOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [showerHud, setShowerHud] = useState<ActiveShowerHud | null>(null);
+  const showerActive = showerHud !== null;
   const hintActionsRef = useRef<{ trailDemoCompleted: (night: boolean) => void; exploreCompleted: () => void }>({
     trailDemoCompleted: () => {},
     exploreCompleted: () => {},
@@ -177,8 +220,12 @@ export default function LookUpSky() {
       else renderRef.current();
     }
     if (pointer && skyRef.current?.hasPointerCapture(pointer.id)) skyRef.current.releasePointerCapture(pointer.id);
+    if (applyPending && showerRef.current?.mode === 'shower' && showerRef.current.pendingTimeCommit) {
+      showerRef.current.pendingTimeCommit = false;
+      setShowerTime(showerRef.current.lastVirtualMs);
+    }
     return Boolean(pointer?.dragging);
-  }, [setView]);
+  }, [setShowerTime, setView]);
 
   // --- Time travel -----------------------------------------------------------
   // The sky is fast-forwarded by rotating the camera about the celestial pole
@@ -187,6 +234,13 @@ export default function LookUpSky() {
   // accumulates star trails like a long exposure. The accumulated offset
   // persists after release; "now" returns the sky to the present.
   const trailCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const showerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const showerRef = useRef<ActiveShowerState | null>(null);
+  const prevUnlockedCountRef = useRef<number | null>(null);
+  const pendingCelebrationBurstRef = useRef(false);
+  const endHoldRef = useRef<(allowCoast?: boolean) => void>(() => {});
+  const stopMeteorShowerRef = useRef<(commitTime?: boolean, commitMs?: number) => void>(() => {});
+  const startCelebrationBurstRef = useRef<() => void>(() => {});
   const baseCameraRef = useRef<Camera | null>(null);
   const cameraRef = useRef<Camera | null>(null);
   const computeRef = useRef<() => void>(() => {});
@@ -535,6 +589,10 @@ export default function LookUpSky() {
     });
     fadeTrails();
     if (demoCompleted) hintActionsRef.current.trailDemoCompleted(true);
+    if (pendingCelebrationBurstRef.current) {
+      pendingCelebrationBurstRef.current = false;
+      startCelebrationBurstRef.current();
+    }
   }, [dateOverride, drawExposureFrame, fadeTrails, settleExposure, stopHold]);
 
   const endHold = useCallback((allowCoast = false) => {
@@ -571,6 +629,10 @@ export default function LookUpSky() {
     stopHold();
     setSnapshotDate(timestamp, offsetMs);
     setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: offsetMs ? formatOffset(offsetMs) : null });
+    if (pendingCelebrationBurstRef.current) {
+      pendingCelebrationBurstRef.current = false;
+      startCelebrationBurstRef.current();
+    }
   }, [dateOverride, evaluateTrailProgress, setSnapshotDate, stopHold]);
 
   // Reduced motion: one static, pre-computed hour of trails; a fade is the only motion.
@@ -609,9 +671,464 @@ export default function LookUpSky() {
     fadeTrails();
   }, [clearTrails, dateOverride, discoverSky, evaluateTrailRange, fadeTrails, settleExposure]);
 
+  const clearShowerCanvas = useCallback(() => {
+    const showerCanvas = showerCanvasRef.current;
+    const ctx = showerCanvas?.getContext('2d');
+    if (showerCanvas && ctx) {
+      const camera = baseCameraRef.current;
+      ctx.clearRect(0, 0, camera?.width ?? showerCanvas.width, camera?.height ?? showerCanvas.height);
+    }
+  }, []);
+
+  const drawStaticShower = useCallback(() => {
+    const state = showerRef.current;
+    const baseCamera = baseCameraRef.current;
+    const ctx = canvasRef.current?.getContext('2d');
+    const showerCtx = showerCanvasRef.current?.getContext('2d');
+    if (
+      !state ||
+      state.mode !== 'shower' ||
+      (!state.staticMode && !state.settled) ||
+      !state.plan ||
+      !state.baseSnapshot ||
+      !baseCamera ||
+      !ctx ||
+      !showerCtx
+    ) {
+      return;
+    }
+    const advanceMs = state.lastVirtualMs - state.plan.startMs;
+    const exposed = snapshotAtOffset(state.baseSnapshot, baseCamera, advanceMs);
+    const horizon = zenithAtOffset(state.observer.latitude, advanceMs);
+    const groundY = horizonScreenY(baseCamera);
+    const style = {
+      isDark: isDarkRef.current,
+      mobile: exposed.camera.width < MOBILE_BREAKPOINT_PX,
+      presentation: 'look-up' as const,
+      horizonY: groundY,
+    };
+    drawSky(ctx, exposed.snapshot, exposed.camera, style);
+    renderGuides(state.baseSnapshot, exposed.camera, horizon, false, state.lastVirtualMs);
+    renderGround(exposed.snapshot.twilight);
+    const rad = radiantHorizontalAt(state.plan.shower, new Date(state.lastVirtualMs), state.observer);
+    const hostOverlay = state.hostConstellation
+      ? {
+          segments: projectConstellation(state.hostConstellation, state.baseSnapshot.constellationStars, exposed.camera, horizon),
+          name: state.hostConstellation.name,
+          alpha: state.staticMode ? 0.85 : 0.72,
+        }
+      : null;
+    const prevVisibleCount = state.visibleMeteorIds.size;
+    drawMeteorShowerFrame(showerCtx, {
+      camera: baseCamera,
+      isDark: isDarkRef.current,
+      meteors: state.meteors,
+      elapsedSec: state.staticMode ? 0 : state.totalEndSec + 5,
+      radiant: { direction: rad.direction, label: `${state.plan.shower.name} radiant`, alpha: 1 },
+      latitudeDeg: state.observer.latitude,
+      playbackSpeed: state.plan.playbackSpeed,
+      skyElapsedSec: state.plan.playbackSec,
+      stackComposite: !state.staticMode,
+      hostConstellation: hostOverlay,
+      onMeteorDrawn: id => state.visibleMeteorIds.add(id),
+      reducedStatic: state.staticMode,
+    });
+    const nextVisibleCount = state.visibleMeteorIds.size;
+    if (state.settled && nextVisibleCount !== prevVisibleCount) {
+      setShowerHud(current => (current && current.meteorCount !== nextVisibleCount ? { ...current, meteorCount: nextVisibleCount } : current));
+    }
+  }, [renderGround, renderGuides]);
+
+  const stopMeteorShower = useCallback((commitTime = true, commitMs?: number) => {
+    const current = showerRef.current;
+    if (!current) return;
+    cancelAnimationFrame(current.raf);
+    if (current.onVisibilityChange) {
+      document.removeEventListener('visibilitychange', current.onVisibilityChange);
+    }
+    showerRef.current = null;
+    clearShowerCanvas();
+    const wasShower = current.mode === 'shower';
+    if (wasShower) setShowerHud(null);
+    const targetMs = commitMs ?? current.lastVirtualMs;
+    if (wasShower && commitTime && Number.isFinite(targetMs)) {
+      const store = useSkyStore.getState();
+      const sameDate = store.dateOverride === targetMs && store.timeOffsetMs === 0;
+      setShowerTime(targetMs);
+      if (sameDate) computeRef.current();
+    } else if (wasShower) {
+      renderRef.current();
+    }
+  }, [clearShowerCanvas, setShowerTime]);
+
+  const startCelebrationBurst = useCallback(() => {
+    if (reducedRef.current || showerRef.current?.mode === 'shower') return;
+    const baseCamera = baseCameraRef.current;
+    const showerCtx = showerCanvasRef.current?.getContext('2d');
+    if (!baseCamera || !showerCtx) return;
+    stopMeteorShower(false);
+    const meteors = createCompletionCelebrationBurst(baseCamera);
+    if (!meteors.length) return;
+    const totalEndSec = meteors.reduce((max, m) => Math.max(max, m.spawnSec + m.durationSec), 2.5) + 0.2;
+    const state: ActiveShowerState = {
+      mode: 'burst',
+      raf: 0,
+      plan: null,
+      nextPlan: null,
+      hostConstellation: null,
+      observer,
+      baseSnapshot: null,
+      meteors,
+      panStartTs: null,
+      panDurationMs: 0,
+      panFromView: viewRef.current,
+      panCancelled: true,
+      playStartTs: null,
+      lastVirtualMs: NaN,
+      totalEndSec,
+      staticMode: false,
+      settled: false,
+      pendingTimeCommit: false,
+      visibleMeteorIds: new Set<number>(),
+      onVisibilityChange: null,
+    };
+    showerRef.current = state;
+    const step = (ts: number) => {
+      if (showerRef.current !== state) return;
+      if (state.playStartTs === null) state.playStartTs = ts;
+      const elapsedSec = Math.max(0, (ts - state.playStartTs) / 1000);
+      const liveCamera = baseCameraRef.current;
+      const liveCtx = showerCanvasRef.current?.getContext('2d');
+      if (!liveCamera || !liveCtx || elapsedSec >= state.totalEndSec) {
+        stopMeteorShower(false);
+        return;
+      }
+      drawMeteorShowerFrame(liveCtx, {
+        camera: liveCamera,
+        isDark: isDarkRef.current,
+        meteors: state.meteors,
+        elapsedSec,
+        radiant: null,
+      });
+      state.raf = requestAnimationFrame(step);
+    };
+    state.onVisibilityChange = () => { if (document.hidden) stopMeteorShower(false); };
+    document.addEventListener('visibilitychange', state.onVisibilityChange);
+    state.raf = requestAnimationFrame(step);
+  }, [observer, stopMeteorShower]);
+
+  const nextShowerPlan = useMemo(() => {
+    if (!logOpen || unlockedCount !== ACHIEVEMENTS.length) return null;
+    const anchorMs = (dateOverride ?? Date.now()) + useSkyStore.getState().timeOffsetMs;
+    return selectNextMeteorShower(observer, new Date(anchorMs));
+  }, [logOpen, unlockedCount, observer, dateOverride]);
+
+  const observationTimeZone = destination?.timeZone ?? (observer.source === 'default' ? SHANGHAI_TIME_ZONE : undefined);
+
+  const showerPreviewLabel = useMemo(() => {
+    if (!nextShowerPlan) return null;
+    const anchorMs = (dateOverride ?? Date.now()) + useSkyStore.getState().timeOffsetMs;
+    const previewMs = reducedMotion ? nextShowerPlan.startMs + nextShowerPlan.spanMs / 2 : nextShowerPlan.startMs;
+    return formatShowerPreviewLabel(
+      { shower: nextShowerPlan.shower, startMs: previewMs },
+      new Date(anchorMs),
+      observationTimeZone,
+    );
+  }, [nextShowerPlan, dateOverride, observationTimeZone, reducedMotion]);
+
+  const startMeteorShower = useCallback((explicitPlan?: MeteorShowerPlan) => {
+    const baseCamera = baseCameraRef.current;
+    const ctx = canvasRef.current?.getContext('2d');
+    const showerCtx = showerCanvasRef.current?.getContext('2d');
+    if (!baseCamera || !ctx || !showerCtx) return;
+
+    finishPan(false);
+    stopHold();
+    clearTrails();
+    stopMeteorShower(false);
+    clearPinned();
+    setHoveredId(null);
+    setHoveredPreviewId(null);
+    setFrame(null);
+    setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: null });
+
+    const anchorMs = (dateOverride ?? Date.now()) + useSkyStore.getState().timeOffsetMs;
+    const plan = explicitPlan ?? nextShowerPlan ?? selectNextMeteorShower(observer, new Date(anchorMs));
+    const nextPlan = selectNextAnnualShower(observer, plan);
+    const hostConstellation = CONSTELLATIONS.find(c => c.id === plan.shower.constellationId) ?? null;
+    const baseSnapshot = computeSky(new Date(plan.startMs), observer, pollutionRef.current);
+    const storeState = useSkyStore.getState();
+    if (storeState.skyLookMode === 'ideal') {
+      baseSnapshot.cityLimitingMagnitude = storeState.pollution.limitingMagnitude;
+    }
+    snapshotRef.current = baseSnapshot;
+
+    const targetCam = createLookUpCamera(baseCamera.width, baseCamera.height, plan.cameraView);
+    const meteors = reducedRef.current
+      ? createStaticRadiantChart(plan, targetCam)
+      : generateMeteorShowerSchedule(plan, observer, pollutionRef.current.limitingMagnitude, targetCam);
+    const maxEndSec = meteors.reduce((max, m) => {
+      const flightEnd = m.spawnSec + m.durationSec;
+      const trainEnd = m.trainDurationSec ? m.spawnSec + m.durationSec * 0.45 + m.trainDurationSec : 0;
+      return Math.max(max, flightEnd, trainEnd);
+    }, plan.playbackSec);
+    const meteorCount = meteors.length;
+
+    if (reducedRef.current) {
+      const midMs = plan.startMs + plan.spanMs / 2;
+      setShowerTime(midMs);
+      viewRef.current = plan.cameraView;
+      baseCameraRef.current = targetCam;
+      cameraRef.current = targetCam;
+      setView(plan.cameraView);
+      showerRef.current = {
+        mode: 'shower',
+        raf: 0,
+        plan,
+        nextPlan,
+        hostConstellation,
+        observer,
+        baseSnapshot,
+        meteors,
+        panStartTs: null,
+        panDurationMs: 0,
+        panFromView: plan.cameraView,
+        panCancelled: true,
+        playStartTs: 0,
+        lastVirtualMs: midMs,
+        totalEndSec: 0,
+        staticMode: true,
+        settled: false,
+        pendingTimeCommit: false,
+        visibleMeteorIds: new Set<number>(),
+        onVisibilityChange: null,
+      };
+      setShowerHud({
+        name: plan.shower.name,
+        speed: plan.playbackSpeed,
+        staticMode: true,
+        settled: false,
+        meteorCount,
+        nextShowerName: nextPlan.shower.name,
+      });
+      setSnapshotDate(midMs, 0);
+      drawStaticShower();
+      return;
+    }
+
+    setShowerTime(plan.startMs);
+
+    const state: ActiveShowerState = {
+      mode: 'shower',
+      raf: 0,
+      plan,
+      nextPlan,
+      hostConstellation,
+      observer,
+      baseSnapshot,
+      meteors,
+      panStartTs: null,
+      panDurationMs: 650,
+      panFromView: viewRef.current,
+      panCancelled: false,
+      playStartTs: null,
+      lastVirtualMs: plan.startMs,
+      totalEndSec: maxEndSec + 0.3,
+      staticMode: false,
+      settled: false,
+      pendingTimeCommit: false,
+      visibleMeteorIds: new Set<number>(),
+      onVisibilityChange: null,
+    };
+    showerRef.current = state;
+    setShowerHud({
+      name: plan.shower.name,
+      speed: plan.playbackSpeed,
+      staticMode: false,
+      settled: false,
+      meteorCount: 0,
+      nextShowerName: nextPlan.shower.name,
+    });
+    setSnapshotDate(plan.startMs, 0);
+
+    const step = (ts: number) => {
+      if (showerRef.current !== state || !state.plan || !state.baseSnapshot) return;
+      const liveObs = useSkyStore.getState().observer;
+      if (
+        liveObs.latitude !== state.observer.latitude ||
+        liveObs.longitude !== state.observer.longitude ||
+        liveObs.source !== state.observer.source
+      ) {
+        return;
+      }
+      const liveCanvasCtx = canvasRef.current?.getContext('2d');
+      const liveShowerCtx = showerCanvasRef.current?.getContext('2d');
+      const currentBaseCam = baseCameraRef.current;
+      if (!liveCanvasCtx || !liveShowerCtx || !currentBaseCam) {
+        stopMeteorShower(false);
+        return;
+      }
+
+      if (state.playStartTs === null) {
+        if (state.panStartTs === null) state.panStartTs = ts;
+        if (!state.panCancelled) {
+          const p = Math.min(1, Math.max(0, (ts - state.panStartTs) / state.panDurationMs));
+          const ease = 1 - Math.pow(1 - p, 3);
+          const nextView = interpolateSkyView(state.panFromView, state.plan.cameraView, ease);
+          viewRef.current = nextView;
+          baseCameraRef.current = createLookUpCamera(currentBaseCam.width, currentBaseCam.height, nextView);
+          cameraRef.current = baseCameraRef.current;
+          setView(nextView);
+          if (p >= 1) state.playStartTs = ts;
+        } else {
+          state.playStartTs = ts;
+        }
+
+        const cam = baseCameraRef.current!;
+        const horizon0 = zenithAtOffset(state.observer.latitude, 0);
+        const groundY = horizonScreenY(cam);
+        drawSky(liveCanvasCtx, state.baseSnapshot, cam, {
+          isDark: isDarkRef.current,
+          mobile: cam.width < MOBILE_BREAKPOINT_PX,
+          presentation: 'look-up',
+          horizonY: groundY,
+        });
+        renderGuides(state.baseSnapshot, cam, horizon0, false, state.plan.startMs);
+        renderGround(state.baseSnapshot.twilight);
+        const rad = radiantHorizontalAt(state.plan.shower, new Date(state.plan.startMs), state.observer);
+        const panProgress = state.panCancelled ? 1 : Math.min(1, (ts - state.panStartTs) / state.panDurationMs);
+        const introAlpha = Math.max(0, (panProgress - 0.45) / 0.55);
+        const hostOverlay = state.hostConstellation && introAlpha > 0
+          ? {
+              segments: projectConstellation(state.hostConstellation, state.baseSnapshot.constellationStars, cam, horizon0),
+              name: state.hostConstellation.name,
+              alpha: introAlpha * 0.9,
+            }
+          : null;
+        drawMeteorShowerFrame(liveShowerCtx, {
+          camera: cam,
+          isDark: isDarkRef.current,
+          meteors: state.meteors,
+          elapsedSec: -1,
+          radiant: introAlpha > 0 ? { direction: rad.direction, label: `${state.plan.shower.name} radiant`, alpha: introAlpha } : null,
+          hostConstellation: hostOverlay,
+        });
+        state.raf = requestAnimationFrame(step);
+        return;
+      }
+
+      const elapsedSec = Math.max(0, (ts - state.playStartTs) / 1000);
+      if (elapsedSec >= state.totalEndSec) {
+        // Settle onto the completed composite star chart so the user can admire or drag it,
+        // or hop directly to the next annual shower.
+        state.raf = 0;
+        state.settled = true;
+        state.lastVirtualMs = state.plan.startMs + state.plan.spanMs;
+        if (state.onVisibilityChange) {
+          document.removeEventListener('visibilitychange', state.onVisibilityChange);
+          state.onVisibilityChange = null;
+        }
+        drawStaticShower();
+        const visibleCount = state.visibleMeteorIds.size;
+        if (pointerDown.current) {
+          state.pendingTimeCommit = true;
+          setSnapshotDate(state.lastVirtualMs, state.lastVirtualMs - state.plan.startMs);
+        } else {
+          setShowerTime(state.lastVirtualMs);
+          setSnapshotDate(state.lastVirtualMs, 0);
+        }
+        setShowerHud(current => current ? { ...current, settled: true, meteorCount: visibleCount } : current);
+        return;
+      }
+
+      const clampedSec = Math.min(state.plan.playbackSec, elapsedSec);
+      const advanceMs = clampedSec * state.plan.playbackSpeed * 1000;
+      const virtualNowMs = state.plan.startMs + advanceMs;
+      state.lastVirtualMs = virtualNowMs;
+
+      const exposed = snapshotAtOffset(state.baseSnapshot, currentBaseCam, advanceMs);
+      const horizon = zenithAtOffset(state.observer.latitude, advanceMs);
+      const groundY = horizonScreenY(currentBaseCam);
+      drawSky(liveCanvasCtx, exposed.snapshot, exposed.camera, {
+        isDark: isDarkRef.current,
+        mobile: exposed.camera.width < MOBILE_BREAKPOINT_PX,
+        presentation: 'look-up',
+        horizonY: groundY,
+      });
+      renderGuides(state.baseSnapshot, exposed.camera, horizon, false, virtualNowMs);
+      renderGround(exposed.snapshot.twilight);
+      setSnapshotDate(virtualNowMs, virtualNowMs - state.plan.startMs);
+
+      // Act 1 host constellation holds softly during arrival, dims while meteors stack, then re-emerges as composite settles.
+      const constAlpha = elapsedSec < 2.2
+        ? 0.9
+        : elapsedSec < 3.8
+          ? 0.9 - ((elapsedSec - 2.2) / 1.6) * 0.72
+          : elapsedSec > state.plan.playbackSec - 0.8
+            ? 0.18 + Math.min(1, (elapsedSec - (state.plan.playbackSec - 0.8)) / 1.6) * 0.54
+            : 0.18;
+      const hostOverlay = state.hostConstellation
+        ? {
+            segments: projectConstellation(state.hostConstellation, state.baseSnapshot.constellationStars, exposed.camera, horizon),
+            name: state.hostConstellation.name,
+            alpha: constAlpha,
+          }
+        : null;
+
+      const rad = radiantHorizontalAt(state.plan.shower, new Date(virtualNowMs), state.observer);
+      drawMeteorShowerFrame(liveShowerCtx, {
+        camera: currentBaseCam,
+        isDark: isDarkRef.current,
+        meteors: state.meteors,
+        elapsedSec,
+        radiant: { direction: rad.direction, label: `${state.plan.shower.name} radiant`, alpha: 1 },
+        latitudeDeg: state.observer.latitude,
+        playbackSpeed: state.plan.playbackSpeed,
+        skyElapsedSec: clampedSec,
+        stackComposite: true,
+        hostConstellation: hostOverlay,
+        onMeteorDrawn: id => state.visibleMeteorIds.add(id),
+      });
+      state.raf = requestAnimationFrame(step);
+    };
+
+    state.onVisibilityChange = () => { if (document.hidden && !state.settled) stopMeteorShower(true); };
+    document.addEventListener('visibilitychange', state.onVisibilityChange);
+    state.raf = requestAnimationFrame(step);
+  }, [
+    clearPinned, clearTrails, dateOverride, drawStaticShower, finishPan, nextShowerPlan,
+    observer, renderGround, renderGuides, setShowerTime, setSnapshotDate, setView,
+    stopHold, stopMeteorShower,
+  ]);
+
+  const advanceMeteorShower = useCallback(() => {
+    const current = showerRef.current;
+    if (!current || current.mode !== 'shower' || !current.plan) return;
+    const nextPlan = current.nextPlan ?? selectNextAnnualShower(observer, current.plan);
+    startMeteorShower(nextPlan);
+  }, [observer, startMeteorShower]);
+
+  endHoldRef.current = endHold;
+  stopMeteorShowerRef.current = stopMeteorShower;
+  startCelebrationBurstRef.current = startCelebrationBurst;
+
+  useEffect(() => {
+    if (!achievementsHydrated) return;
+    const prev = prevUnlockedCountRef.current;
+    prevUnlockedCountRef.current = unlockedCount;
+    if (prev !== null && prev < ACHIEVEMENTS.length && unlockedCount === ACHIEVEMENTS.length) {
+      if (holdRef.current.active) {
+        pendingCelebrationBurstRef.current = true;
+      } else {
+        startCelebrationBurst();
+      }
+    }
+  }, [achievementsHydrated, unlockedCount, startCelebrationBurst]);
+
   const startHold = useCallback((): boolean => {
     const hold = holdRef.current;
     if (draggingRef.current || skyPreparationRef.current) return false;
+    if (showerRef.current?.mode === 'shower') stopMeteorShower(true);
     if (reducedRef.current) {
       if (hold.active) endHold(false);
       staticExposure();
@@ -687,21 +1204,23 @@ export default function LookUpSky() {
     hold.onVisibilityChange = () => { if (document.hidden) endHold(false); };
     document.addEventListener('visibilitychange', hold.onVisibilityChange);
     return true;
-  }, [clearPinned, clearTrails, dateOverride, drawExposureFrame, endHold, settleHold, staticExposure]);
+  }, [clearPinned, clearTrails, dateOverride, drawExposureFrame, endHold, settleHold, staticExposure, stopMeteorShower]);
 
   const returnNow = useCallback(() => {
+    stopMeteorShower(false);
     resetTrailDiscovery();
     useSkyStore.getState().setTimeOffset(0);
     clearTrails();
     if (skyPreparationRef.current) renderRef.current();
     else computeRef.current();
     setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: null });
-  }, [clearTrails, resetTrailDiscovery]);
+  }, [clearTrails, resetTrailDiscovery, stopMeteorShower]);
 
   const handleBackToLive = useCallback(() => {
+    stopMeteorShower(false);
     resetTrailDiscovery();
     backToLive();
-  }, [backToLive, resetTrailDiscovery]);
+  }, [backToLive, resetTrailDiscovery, stopMeteorShower]);
 
   useEffect(() => {
     const sky = skyRef.current;
@@ -711,6 +1230,22 @@ export default function LookUpSky() {
 
     const previousContext = trailContextRef.current;
     if (previousContext.observer !== observer || previousContext.dateOverride !== dateOverride) {
+      const activeShower = showerRef.current;
+      const expectedDate = activeShower && (activeShower.staticMode || activeShower.settled)
+        ? activeShower.lastVirtualMs
+        : activeShower?.plan?.startMs;
+      if (
+        activeShower?.mode === 'shower' &&
+        (previousContext.observer !== observer || dateOverride !== expectedDate)
+      ) {
+        if (previousContext.observer !== observer) {
+          const store = useSkyStore.getState();
+          const committedMs = (store.dateOverride ?? activeShower.lastVirtualMs) + store.timeOffsetMs;
+          stopMeteorShower(true, committedMs);
+        } else {
+          stopMeteorShower(false);
+        }
+      }
       resetTrailDiscovery();
       clearTrails();
       const offset = useSkyStore.getState().timeOffsetMs;
@@ -846,6 +1381,10 @@ export default function LookUpSky() {
       return rendered.filter(entry => entry.point.y <= groundY);
     };
     const render = () => {
+      if (showerRef.current?.mode === 'shower') {
+        if (showerRef.current.staticMode || showerRef.current.settled) drawStaticShower();
+        return;
+      }
       const current = currentFrame();
       if (!current) return;
       const { camera, snapshot: displayed, horizon } = current;
@@ -925,6 +1464,14 @@ export default function LookUpSky() {
         trailCtx?.setTransform(dpr, 0, 0, dpr, 0, 0);
         trailCtx?.clearRect(0, 0, width, height);
       }
+      const shower = showerCanvasRef.current;
+      if (shower) {
+        if (shower.width !== canvas.width || shower.height !== canvas.height) {
+          shower.width = canvas.width;
+          shower.height = canvas.height;
+        }
+        shower.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
       const guides = guidesCanvasRef.current;
       if (guides) {
         guides.width = canvas.width;
@@ -956,12 +1503,12 @@ export default function LookUpSky() {
     resize();
     resizeObserver.observe(sky);
     const timer = dateOverride === null ? window.setInterval(() => {
-      if (holdRef.current.active || skyPreparationRef.current) return;
+      if (holdRef.current.active || skyPreparationRef.current || showerRef.current?.mode === 'shower') return;
       compute();
       render();
     }, SKY_UPDATE_INTERVAL_MS) : null;
     const clockTimer = dateOverride === null ? window.setInterval(() => {
-      if (!holdRef.current.active) render();
+      if (!holdRef.current.active && showerRef.current?.mode !== 'shower') render();
     }, 1000) : null;
     return () => {
       finishPan(false);
@@ -977,7 +1524,7 @@ export default function LookUpSky() {
       recomputeSnapshotRef.current = () => {};
       prepareSkyRef.current = () => () => {};
     };
-  }, [observer, dateOverride, setSnapshotDate, reconcilePinned, clearTrails, endHold, stopHold, renderGuides, renderGround, renderRetainedTrails, refreshTrailAnchors, finishPan, fitViewport, resetTrailDiscovery]);
+  }, [observer, dateOverride, setSnapshotDate, reconcilePinned, clearTrails, drawStaticShower, endHold, stopHold, stopMeteorShower, renderGuides, renderGround, renderRetainedTrails, refreshTrailAnchors, finishPan, fitViewport, resetTrailDiscovery]);
 
   const captureLighting = useCallback(() => {
     const canvas = canvasRef.current;
@@ -1025,6 +1572,9 @@ export default function LookUpSky() {
     const holding = holdRef.current.active;
     const hadTrails = holdRef.current.active || trailBufferRef.current.hasTrails();
     if (!switching && holding) return;
+    if (switching && showerRef.current?.mode === 'shower') {
+      stopMeteorShower(true);
+    }
     if (switching) captureLighting();
     if (switching && hadTrails) {
       finishHoldForLightingChange();
@@ -1039,15 +1589,16 @@ export default function LookUpSky() {
       if (switching) removeLightingLayer();
     };
   }, [observer, dateOverride, pollution, cityLimit, skyLookMode, captureLighting, clearTrails,
-    finishHoldForLightingChange, removeLightingLayer, revealLighting]);
+    finishHoldForLightingChange, removeLightingLayer, revealLighting, stopMeteorShower]);
 
   useLayoutEffect(() => removeLightingLayer, [view, isDark, observer, dateOverride, removeLightingLayer]);
 
   useEffect(() => () => {
     window.clearTimeout(starDetailTimerRef.current);
+    stopMeteorShower(false);
     clearTrails();
     useSkyStore.getState().setTimeOffset(0);
-  }, [clearTrails]);
+  }, [clearTrails, stopMeteorShower]);
 
   useEffect(() => {
     const blur = () => { finishPan(); };
@@ -1066,8 +1617,21 @@ export default function LookUpSky() {
     const viewChanged = viewRef.current.azimuth !== view.azimuth || viewRef.current.altitude !== view.altitude;
     if (!facingChanged && !locationChanged && !viewChanged) return;
     if (facingChanged || locationChanged) finishPan(false);
-    if (locationChanged) stopHold();
-    else if (!draggingRef.current) endHold(false);
+    if (locationChanged) {
+      stopHold();
+      if (showerRef.current?.mode === 'shower') {
+        const store = useSkyStore.getState();
+        const committedMs = (store.dateOverride ?? showerRef.current.lastVirtualMs) + store.timeOffsetMs;
+        stopMeteorShower(true, committedMs);
+      } else {
+        stopMeteorShower(false);
+      }
+    } else {
+      if ((facingChanged || (viewChanged && !draggingRef.current)) && showerRef.current?.mode === 'shower') {
+        showerRef.current.panCancelled = true;
+      }
+      if (!draggingRef.current) endHold(false);
+    }
     previousObserverRef.current = observer;
     facingRef.current = facing;
     viewRef.current = view;
@@ -1117,13 +1681,16 @@ export default function LookUpSky() {
       outgoing.cancel();
       previous.replaceChildren();
     };
-  }, [facing, view, observer, clearPinned, endHold, stopHold, finishPan, restoreStarDetail]);
+  }, [facing, view, observer, clearPinned, endHold, stopHold, stopMeteorShower, finishPan, restoreStarDetail]);
 
   useEffect(() => {
     isDarkRef.current = isDark;
     groundColorRef.current = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
     renderRef.current();
-  }, [isDark]);
+    if (showerRef.current?.mode === 'shower' && (showerRef.current.staticMode || showerRef.current.settled)) {
+      drawStaticShower();
+    }
+  }, [isDark, drawStaticShower]);
 
   useEffect(() => {
     reducedRef.current = reducedMotion;
@@ -1131,15 +1698,22 @@ export default function LookUpSky() {
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => {
+    const syncInitial = () => {
       reducedRef.current = query.matches;
       setReducedMotion(query.matches);
-      if (query.matches && holdRef.current.active) endHold(false);
     };
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, [endHold]);
+    const onChange = () => {
+      reducedRef.current = query.matches;
+      setReducedMotion(query.matches);
+      if (query.matches && holdRef.current.active) endHoldRef.current(false);
+      if (query.matches && showerRef.current && !showerRef.current.staticMode && !showerRef.current.settled) {
+        stopMeteorShowerRef.current(showerRef.current.mode === 'shower');
+      }
+    };
+    syncInitial();
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
 
   // Leaving Look Up hands the sky over to the page background: a viewport-sized
   // layer renders the background's current-time view beneath the
@@ -1245,7 +1819,9 @@ export default function LookUpSky() {
 
   useEffect(() => {
     const clear = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (useSkyStore.getState().detailsOpen) return;
+      if (showerRef.current?.mode === 'shower') stopMeteorShower(true);
       suppressedStarRef.current = pointerStarRef.current;
       setHoveredId(null);
       setHoveredPreviewId(null);
@@ -1253,10 +1829,10 @@ export default function LookUpSky() {
     };
     document.addEventListener('keydown', clear);
     return () => document.removeEventListener('keydown', clear);
-  }, [clearPinned]);
+  }, [clearPinned, stopMeteorShower]);
 
   const hit = (event: PointerEvent<HTMLDivElement>, stars: readonly RenderedStar[] = starsRef.current) => {
-    if (holdRef.current.active) return null;
+    if (holdRef.current.active || showerRef.current?.mode === 'shower') return null;
     const bounds = sceneRef.current?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
     const camera = baseCameraRef.current;
     if (camera && event.clientY - bounds.top > horizonScreenY(camera)) return null;
@@ -1264,7 +1840,7 @@ export default function LookUpSky() {
     return hitTestStar(stars, event.clientX - bounds.left, event.clientY - bounds.top, radius);
   };
   const hitNamed = (event: PointerEvent<HTMLDivElement>) => {
-    if (holdRef.current.active) return null;
+    if (holdRef.current.active || showerRef.current?.mode === 'shower') return null;
     const bounds = sceneRef.current?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
     const camera = baseCameraRef.current;
     if (camera && event.clientY - bounds.top > horizonScreenY(camera)) return null;
@@ -1311,6 +1887,7 @@ export default function LookUpSky() {
       className="look-up-sky absolute inset-0 overflow-hidden"
       data-time-holding={timeTravel.holding || timeTravel.coasting ? '' : undefined}
       data-trails-active={trailsActive ? '' : undefined}
+      data-shower-active={showerActive ? '' : undefined}
       data-view-dragging={dragging ? '' : undefined}
       role="region"
       tabIndex={-1}
@@ -1323,6 +1900,7 @@ export default function LookUpSky() {
           if (!pointer.dragging && Math.hypot(dx, dy) > 10) {
             pointer.dragging = true;
             draggingRef.current = true;
+            if (showerRef.current?.mode === 'shower') showerRef.current.panCancelled = true;
             removeLightingLayer();
             endHold(false);
             setDragging(true);
@@ -1393,13 +1971,20 @@ export default function LookUpSky() {
         nightSky={!!frame && frame.snapshot.sunAltitude <= -12}
         polarisVisible={!!frame && frame.snapshot.sunAltitude <= -12 &&
           frame.stars.some(({ star }) => star.hip === POLARIS_HIP)}
-        panelOpen={logOpen || detailsOpen}
+        panelOpen={logOpen || detailsOpen || showerActive}
       >
       <SkyHintActionsBridge actionsRef={hintActionsRef} />
       <div className="look-up-ground-objects pointer-events-none absolute inset-0 z-20">
-        <Campfire camera={localCamera} dragging={dragging} skyRef={skyRef} />
+        <Campfire camera={localCamera} dragging={dragging} suppressDirectionTracking={showerActive} skyRef={skyRef} />
       </div>
-      <CampfireLog skyHeight={frame?.camera.height} onOpenChange={setLogOpen} />
+      <CampfireLog
+        skyHeight={frame?.camera.height ?? skySize?.height}
+        onOpenChange={setLogOpen}
+        showerPreviewLabel={showerPreviewLabel}
+        showerActive={showerActive}
+        onWatchMeteorShower={() => startMeteorShower()}
+        onStopMeteorShower={() => stopMeteorShower(true)}
+      />
       <button
         type="button"
         className="sky-tool-button sky-guides-toggle"
@@ -1445,6 +2030,9 @@ export default function LookUpSky() {
         offsetLabel={timeTravel.offsetLabel}
         reduced={reducedMotion}
         preview={dateOverride !== null}
+        shower={showerHud}
+        onNextShower={advanceMeteorShower}
+        onStopShower={() => stopMeteorShower(true)}
         onHoldStart={startHold}
         onHoldEnd={endHold}
         onReturnNow={returnNow}
@@ -1452,7 +2040,7 @@ export default function LookUpSky() {
       />
       <SkyViewControls dragging={dragging} />
       <div ref={sceneRef} className="look-up-scene absolute inset-0">
-      <MeteorBackground maxYFraction={0.9} paused={trailsActive || timeTravel.holding} skyCameraRef={baseCameraRef} />
+      <MeteorBackground maxYFraction={0.9} paused={trailsActive || timeTravel.holding || showerActive} skyCameraRef={baseCameraRef} />
       <div ref={directionLayerRef} className="look-up-direction absolute inset-0">
       {frame && <Suspense fallback={null}>
         <ConstellationPreview
@@ -1463,6 +2051,7 @@ export default function LookUpSky() {
       </Suspense>}
       <canvas ref={canvasRef} aria-hidden="true" className="look-up-stars absolute inset-0 h-full w-full" />
       <canvas ref={trailCanvasRef} aria-hidden="true" className="look-up-trails absolute inset-0 h-full w-full" />
+      <canvas ref={showerCanvasRef} aria-hidden="true" className="look-up-shower absolute inset-0 h-full w-full" />
       <SkyGuides ref={guidesCanvasRef} visible={guidesOpen} />
       {frame?.stars.map(({ star, name, point }) => (
         <button

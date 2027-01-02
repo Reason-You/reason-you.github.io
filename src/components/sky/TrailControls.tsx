@@ -1,9 +1,18 @@
 'use client';
 
 import { useRef, type CSSProperties } from 'react';
-import { FastForward, RotateCcw } from 'lucide-react';
+import { ChevronRight, FastForward, RotateCcw, X } from 'lucide-react';
 import { SPEED_MAX, SPEED_START } from '@/lib/sky/star-trails';
 import { SkyHint, useSkyHints } from './SkyHints';
+
+export interface ActiveShowerHud {
+  name: string;
+  speed: number;
+  staticMode: boolean;
+  settled: boolean;
+  meteorCount: number;
+  nextShowerName: string | null;
+}
 
 interface TrailControlsProps {
   holding: boolean;
@@ -12,6 +21,9 @@ interface TrailControlsProps {
   offsetLabel: string | null;
   reduced: boolean;
   preview?: boolean;
+  shower?: ActiveShowerHud | null;
+  onNextShower?: () => void;
+  onStopShower?: () => void;
   onHoldStart: () => boolean;
   onHoldEnd: (allowCoast: boolean) => void;
   onReturnNow: () => void;
@@ -40,6 +52,9 @@ export default function TrailControls({
   offsetLabel,
   reduced,
   preview,
+  shower = null,
+  onNextShower,
+  onStopShower,
   onHoldStart,
   onHoldEnd,
   onReturnNow,
@@ -51,9 +66,58 @@ export default function TrailControls({
   const active = holding || coasting;
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
   const start = () => {
-    if (holding || !canStartTrails) return;
+    if (holding || !canStartTrails || shower) return;
     if (onHoldStart()) trailStarted(reduced);
   };
+
+  if (shower) {
+    const statusMeta = shower.staticMode
+      ? null
+      : shower.settled
+        ? `${shower.meteorCount} ${shower.meteorCount === 1 ? 'meteor' : 'meteors'}`
+        : `${shower.speed}×`;
+    return (
+      <div
+        className="sky-time-travel"
+        data-shower-controls=""
+        onPointerDown={stop}
+        onPointerUp={stop}
+        onPointerMove={stop}
+        onClick={stop}
+        onContextMenu={event => event.preventDefault()}
+      >
+        <div className="sky-shower-controls">
+          <div className="sky-shower-status" role="status">
+            <span className="sky-shower-name">{shower.name}</span>
+            {statusMeta && <span className="sky-shower-meta">{statusMeta}</span>}
+          </div>
+          <div className="sky-shower-actions">
+            {onNextShower && shower.nextShowerName && (
+              <button
+                type="button"
+                className="sky-tool-button sky-shower-next"
+                title={`Watch ${shower.nextShowerName}`}
+                aria-label={`Next meteor shower: ${shower.nextShowerName}`}
+                onClick={() => onNextShower()}
+              >
+                <span className="sky-shower-next-full">Next shower</span>
+                <span className="sky-shower-next-short">Next</span>
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="sky-tool-button sky-shower-stop"
+              onClick={() => onStopShower?.()}
+            >
+              <X size={14} aria-hidden="true" />
+              <span>{shower.staticMode || shower.settled ? 'Done' : 'Stop'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

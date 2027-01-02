@@ -178,7 +178,7 @@ html.dark .campfire-log {
 .campfire-log-empty { padding: 8px 0; }
 
 .campfire-discoveries {
-  min-height: 0;
+  min-height: 96px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -195,21 +195,32 @@ html.dark .campfire-log {
   width: 100%;
   text-align: left;
   line-height: 1.5;
-  padding: 7px 6px 7px 10px;
-  border-radius: 5px;
+  padding: 6px 4px;
+  border-radius: 4px;
+  background: transparent;
   cursor: pointer;
-  transition: color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+  transition: color 140ms ease-out;
 }
 
 .campfire-discovery:hover {
   color: var(--primary);
-  background: rgba(148, 163, 184, 0.08);
 }
 
 .campfire-discovery[aria-pressed='true'] {
   color: var(--primary);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: 500;
+}
+
+.campfire-discovery[aria-pressed='true'] .campfire-discovery-name {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--accent);
+}
+
+.campfire-discovery[aria-pressed='true'] .achievement-icon {
+  color: var(--accent);
+  opacity: 1;
 }
 
 .campfire-discovery-count {
@@ -227,28 +238,106 @@ html.dark .campfire-log {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 4px 6px 4px 10px;
+  padding: 4px;
   line-height: 1.5;
   color: var(--neutral-500);
-  border-radius: 5px;
+  border-radius: 4px;
+  background: transparent;
   cursor: pointer;
-  transition: color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+  transition: color 140ms ease-out;
 }
 
 .campfire-discovery-locked:hover {
   color: var(--primary);
-  background: rgba(148, 163, 184, 0.08);
 }
 
 .campfire-discovery-locked[aria-pressed='true'] {
-  color: var(--primary);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: currentColor;
 }
 
-@media (max-height: 520px) {
+.campfire-log-footer {
+  flex-shrink: 0;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.campfire-log-complete-note {
+  color: var(--primary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.campfire-log-shower-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.campfire-log-shower-action:hover,
+.campfire-log-shower-action:focus-visible {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.campfire-log-shower-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.campfire-log-shower-meta {
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--neutral-500);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campfire-discovery,
+  .campfire-discovery-locked,
+  .campfire-log-shower-action {
+    transition: none;
+  }
+}
+
+.campfire-log[data-compact='true'] {
+  display: block;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.campfire-log[data-compact='true'] .campfire-discoveries {
+  min-height: 0;
+  overflow: visible;
+}
+
+@media (max-height: 700px) {
   .campfire-log { display: block; overflow: auto; overscroll-behavior: contain; }
-  .campfire-discoveries { overflow: visible; }
+  .campfire-discoveries { min-height: 0; overflow: visible; }
 }
 
 @media (max-width: 639px) {
@@ -256,6 +345,7 @@ html.dark .campfire-log {
   .campfire-log { padding: 14px; }
   .campfire-log-header { gap: 8px; }
   .campfire-log-close { width: 30px; height: 30px; }
-  .campfire-discovery { min-height: 40px; padding: 10px 6px 10px 10px; }
-  .campfire-discovery-locked { min-height: 36px; padding: 8px 6px 8px 10px; }
+  .campfire-discovery { min-height: 40px; padding: 9px 4px; }
+  .campfire-discovery-locked { min-height: 36px; padding: 7px 4px; }
+  .campfire-log-shower-action { min-height: 42px; padding: 9px 10px; }
 }
