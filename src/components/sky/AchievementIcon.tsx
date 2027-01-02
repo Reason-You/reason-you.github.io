@@ -1,4 +1,4 @@
-import { Binary, Compass, Flame, GraduationCap, Infinity as InfinityIcon, Orbit, PieChart, Plus, Sparkles, Utensils, Waypoints, type LucideIcon } from 'lucide-react';
+import { Binary, Compass, Flame, GraduationCap, Infinity as InfinityIcon, Orbit, PieChart, Plus, Sparkles, Star, Sunrise, Telescope, Utensils, Waypoints, type LucideIcon } from 'lucide-react';
 import type { ACHIEVEMENTS } from '@/lib/achievements/definitions';
 
 type IconName = typeof ACHIEVEMENTS[number]['icon'];
@@ -14,6 +14,9 @@ const icons: Record<Exclude<IconName, 'comet'>, LucideIcon> = {
   infinity: InfinityIcon,
   compass: Compass,
   sparkles: Sparkles,
+  star: Star,
+  sunrise: Sunrise,
+  telescope: Telescope,
 };
 
 export default function AchievementIcon({ icon, size = 14 }: { icon: IconName; size?: number }) {

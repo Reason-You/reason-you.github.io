@@ -16,6 +16,8 @@ export default function CampfireLog({ skyHeight, onOpenChange }: {
   const record = useAchievementStore(state => state.record);
   const hydrated = useAchievementStore(state => state.hydrated);
   const wrapper = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const selection = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion();
@@ -39,10 +41,19 @@ export default function CampfireLog({ skyHeight, onOpenChange }: {
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape, true); };
   }, [open, close]);
 
-  const effectiveSelectedId = selectedId && record.unlocked[selectedId] ? selectedId : record.recentId;
-  const selected = ACHIEVEMENTS.find(a => a.id === effectiveSelectedId && record.unlocked[a.id]);
+  const effectiveSelectedId = selectedId ?? record.recentId;
+  const selectedAchievement = effectiveSelectedId ? ACHIEVEMENTS.find(a => a.id === effectiveSelectedId) ?? null : null;
+  const selectedUnlocked = selectedAchievement && record.unlocked[selectedAchievement.id] ? selectedAchievement : null;
+  const selectedLocked = selectedAchievement && !record.unlocked[selectedAchievement.id] ? selectedAchievement : null;
   const unlockedCount = Object.keys(record.unlocked).length;
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
+  const selectDiscovery = (achievementId: AchievementId) => {
+    setSelectedId(achievementId);
+    if (panel.current && panel.current.scrollTop > 0) {
+      panel.current.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+      selection.current?.focus({ preventScroll: true });
+    }
+  };
   return (
     <div ref={wrapper} className="campfire-log-control" onPointerDown={stop} onPointerUp={stop}
       onPointerMove={stop} onPointerLeave={stop} onClick={stop} onWheel={stop}>
@@ -67,38 +78,51 @@ export default function CampfireLog({ skyHeight, onOpenChange }: {
       )}
       <AnimatePresence>
         {open && (
-          <motion.div id={`${id}-panel`} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`}
+          <motion.div ref={panel} id={`${id}-panel`} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`}
             className="campfire-log" style={skyHeight ? { maxHeight: Math.min(440, skyHeight * 0.65) } : undefined}
             initial={{ opacity: 0, y: reduced ? 0 : -3 }} animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: reduced ? 0 : -3 }} transition={{ duration: reduced ? 0 : 0.18 }}>
             <header className="campfire-log-header">
               <h2 id={`${id}-title`}>Campfire Log</h2>
-              <span className="campfire-log-total">{Object.keys(record.unlocked).length} / 12 discovered</span>
+              <span className="campfire-log-total">{unlockedCount} / {ACHIEVEMENTS.length} discovered</span>
               <button ref={closeButton} type="button" className="campfire-log-close" aria-label="Close Campfire Log" onClick={close}>
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
               </button>
             </header>
-            <section className="campfire-log-selection" aria-live="polite" aria-atomic="true">
-              {selected ? <>
+            <section ref={selection} tabIndex={-1} className="campfire-log-selection" aria-live="polite" aria-atomic="true">
+              {selectedUnlocked ? <>
                 <p className="campfire-log-caption">SELECTED DISCOVERY</p>
                 <div className="campfire-log-selected-name">
-                  <AchievementIcon icon={selected.icon} size={18} />
-                  <h3>{selected.name}</h3>
+                  <AchievementIcon icon={selectedUnlocked.icon} size={18} />
+                  <h3>{selectedUnlocked.name}</h3>
                 </div>
-                <p className="campfire-log-description">{selected.description}</p>
-              </> : <p className="campfire-log-empty">No discoveries yet. Light the northern campfire and stay a while.</p>}
+                <p className="campfire-log-description">{selectedUnlocked.description}</p>
+              </> : selectedLocked ? <>
+                <p className="campfire-log-caption">HINT</p>
+                <p className="campfire-log-hint">{selectedLocked.hint}</p>
+              </> : <p className="campfire-log-empty">No discoveries yet. Light the northern campfire, or choose a hidden discovery for a hint.</p>}
             </section>
             <ul className="campfire-discoveries" aria-label="Discoveries">
-              {ACHIEVEMENTS.map(achievement => (
+              {ACHIEVEMENTS.map((achievement, index) => (
                 <li key={achievement.id}>
                   {record.unlocked[achievement.id] ? (
                     <button type="button" className="campfire-discovery" aria-pressed={effectiveSelectedId === achievement.id}
-                      onClick={() => setSelectedId(achievement.id)}>
+                      onClick={() => selectDiscovery(achievement.id)}>
                       <AchievementIcon icon={achievement.icon} />
                       {achievement.type === 'quantity' && <span className="campfire-discovery-count">{achievement.milestone}</span>}
                       <span>{achievement.name}</span>
                     </button>
-                  ) : <span className="campfire-discovery-locked">???</span>}
+                  ) : (
+                    <button
+                      type="button"
+                      className="campfire-discovery-locked"
+                      aria-pressed={effectiveSelectedId === achievement.id}
+                      aria-label={`Hidden discovery ${index + 1}. Show hint`}
+                      onClick={() => selectDiscovery(achievement.id)}
+                    >
+                      ???
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

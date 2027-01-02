@@ -17,7 +17,14 @@
 \usepackage{array}
 \usepackage{needspace}
 \usepackage{xcolor}
-\usepackage[hidelinks]{hyperref}
+\usepackage[
+  hidelinks,
+  pdfencoding=unicode,
+  pdfdisplaydoctitle=true,
+  pdfpagemode=UseNone,
+  pdftitle={You Li - Curriculum Vitae},
+  pdfauthor={You Li}
+]{hyperref}
 \usepackage{ragged2e}
 
 \setCJKmainfont{FandolSong-Regular.otf}[BoldFont=FandolSong-Bold.otf]
@@ -48,9 +55,12 @@
 \newcommand{\smallfont}{\fontsize{9.7pt}{12.15pt}\selectfont}
 \newcommand{\datefont}{\fontsize{9.6pt}{12.05pt}\selectfont\color{CVGray}}
 
+\newcounter{cvbookmark}
+
 \newcommand{\cvsection}[1]{%
   \Needspace{2.6\baselineskip}%
   \vspace{9pt}%
+  \noindent\stepcounter{cvbookmark}\raisebox{13pt}[0pt][0pt]{\pdfbookmark[1]{#1}{cvsec:\thecvbookmark}}%
   {\fontsize{11.6pt}{13.8pt}\selectfont\bfseries\scshape #1}\par
   \vspace{\dimexpr-\baselineskip+2.8pt\relax}%
   \noindent{\color{CVRule}\rule{\textwidth}{0.32pt}}\par
@@ -60,6 +70,7 @@
 \newcommand{\cvsectionfirst}[1]{%
   \Needspace{2.6\baselineskip}%
   \vspace{5.8pt}%
+  \noindent\stepcounter{cvbookmark}\raisebox{13pt}[0pt][0pt]{\pdfbookmark[1]{#1}{cvsec:\thecvbookmark}}%
   {\fontsize{11.6pt}{13.8pt}\selectfont\bfseries\scshape #1}\par
   \vspace{\dimexpr-\baselineskip+2.8pt\relax}%
   \noindent{\color{CVRule}\rule{\textwidth}{0.32pt}}\par
@@ -69,7 +80,7 @@
 \newcommand{\cvsectionnote}[2]{%
   \Needspace{2.6\baselineskip}%
   \vspace{9pt}%
-  \noindent
+  \noindent\stepcounter{cvbookmark}\raisebox{13pt}[0pt][0pt]{\pdfbookmark[1]{#1}{cvsec:\thecvbookmark}}%
   {\fontsize{11.6pt}{13.8pt}\selectfont\bfseries\scshape #1}%
   \hfill
   {\fontsize{8.8pt}{10.5pt}\selectfont\color{CVGray}#2}\par
@@ -167,7 +178,7 @@
 \vspace{6pt}
 {\fontsize{10.15pt}{11.7pt}\selectfont Ph.D. Student, FDU-VIS Lab, School of Data Science, Fudan University}\par
 \vspace{3pt}
-{\fontsize{9.25pt}{10.9pt}\selectfont \href{mailto:youli26@m.fudan.edu.cn}{youli26@m.fudan.edu.cn} \hspace{1em}\href{mailto:youli@alu.fudan.edu.cn}{youli@alu.fudan.edu.cn} \hspace{1em}\href{https://reason-you.github.io}{reason-you.github.io}\hfill{\fontsize{8pt}{9pt}\selectfont\color{CVGray}Last updated: December 2026}}\par
+{\fontsize{9.25pt}{10.9pt}\selectfont \href{mailto:youli26@m.fudan.edu.cn}{youli26@m.fudan.edu.cn} \hspace{1em}\href{mailto:youli@alu.fudan.edu.cn}{youli@alu.fudan.edu.cn} \hspace{1em}\href{https://reason-you.github.io}{reason-you.github.io}\hfill{\fontsize{8pt}{9pt}\selectfont\color{CVGray}Last updated: January 2027}}\par
 \vspace{-0.8pt}
 
 \cvsectionfirst{Education}
@@ -198,13 +209,13 @@
 \end{cvitems}
 
 \cvsectionnote{Publications \& Research Outputs}{\textsuperscript{\dag} Equal contribution.}
-\publication[pub:choiceverse]{1}{\textbf{Y. Li}, Y. Guo, Y. Qin, Y. Yang, P. Zhang, and S. Chen. ChoiceVerse: Visual Analytics of Competitive College Choice Behavior via Multi-Agent What-If Simulation. \textit{IEEE Transactions on Visualization and Computer Graphics}. Under review.}
+\publication[pub:choiceverse]{1}{\textbf{Y. Li}, Y. Guo, Y. Qin, Y. Yang, P. Zhang, and S. Chen. ChoiceVerse: Visual Analytics of Competitive College Choice Behavior via Multi-Agent What-If Simulation. \textit{IEEE Trans. Vis. Comput. Graph.} (TVCG). Under review.}
 \publication{2}{\textbf{Y. Li}, T. Wu, X. Xie, and S. Chen. TimeAperture: Density-Aware Visual Analytics for Comprehensive Characterization of Agentic Control Breakdown. \textit{IEEE VAST Challenge, Mini-Challenge 1}, 2026. Challenge report.}
 \publication[pub:ubicomp]{3}{M. Guo, Z. Gao, S. Zhao, \textbf{Y. Li}, K. Zhang, K. J. Lam, Y. Chen, and Z. Gao. Visual Storytelling in Everyday Ubiquity: Human-AI Co-Creation, Wearable Media, and Plural Futures. In \textit{ACM UbiComp '26 Companion}, pp. 1557--1561, 2026. Workshop description paper.}
 \publication[pub:hera]{4}{Y. Qin\textsuperscript{\dag}, \textbf{Y. Li}\textsuperscript{\dag}, Y. Guo, and S. Chen. Visual Analytics of Educational Matching Market Behavior via LLM-Based Multi-Agent System Simulation: Evidence from Gaokao Admissions Decision Surveys. Non-archival oral presentation, \textit{HERA 2026 Young Scholars and Doctoral Students Forum}, 2026.}
-\publication{5}{J. Yu, J. Ren, Y. Chang, Q. Yu, X. Tong, B. Wang, Y. Song, \textbf{Y. Li}, X. Mai, and W. Zhang. Noise Fusion-based Distillation Learning for Anomaly Detection in Complex Industrial Environments. In \textit{Proc. IEEE/RSJ IROS}, 2025.}
-\publication{6}{Q. Wang, S. Gao, J. Hu, J. Yu, X. Tong, \textbf{Y. Li}, and W. Zhang. HSS-IAD: A Heterogeneous Same-Sort Industrial Anomaly Detection Dataset. In \textit{Proc. IEEE ICME}, 2025.}
-\publication{7}{M. Ye, Y. Huangfu, \textbf{Y. Li}, and Z. Yu. SSP-RACL: Classification of Noisy Fundus Images with Self-Supervised Pretraining and Robust Adaptive Credal Loss. In \textit{Proc. IEEE BioCAS}, 2024.}
+\publication{5}{J. Yu, J. Ren, Y. Chang, Q. Yu, X. Tong, B. Wang, Y. Song, \textbf{Y. Li}, X. Mai, and W. Zhang. Noise Fusion-based Distillation Learning for Anomaly Detection in Complex Industrial Environments. In \textit{IEEE/RSJ IROS}, 2025.}
+\publication{6}{Q. Wang, S. Gao, J. Hu, J. Yu, X. Tong, \textbf{Y. Li}, and W. Zhang. HSS-IAD: A Heterogeneous Same-Sort Industrial Anomaly Detection Dataset. In \textit{IEEE ICME}, 2025.}
+\publication{7}{M. Ye, Y. Huangfu, \textbf{Y. Li}, and Z. Yu. SSP-RACL: Classification of Noisy Fundus Images with Self-Supervised Pretraining and Robust Adaptive Credal Loss. In \textit{IEEE BioCAS}, 2024.}
 
 % Start the experience section on a new page.
 \clearpage
@@ -240,7 +251,7 @@
 \end{cvitems}
 
 \cvsection{Technical Skills}
-\skillline{Languages:}{English (CET-6: 584, Reading: 243/249).}
+\skillline{Languages:}{Chinese (Native); English (CET-6: 584, Reading: 243/249); German (Beginner, currently studying).}
 \skillline{LLM Technologies:}{Transformers, LangChain, LLM deployment and optimization.}
 \skillline{Programming:}{Python, C++.}
 \skillline{Tools:}{Git, Shell, Linux, \LaTeX, Figma, Canva.}

@@ -5,7 +5,7 @@ import { X } from 'lucide-react';
 import './sky-hints.css';
 
 export type HintKind = 'taste' | 'fire' | 'holdMore' | 'trails' | 'explore';
-type LearnKind = 'fire' | 'taste' | 'trails' | 'explore' | 'trails-hold';
+type LearnKind = 'fire' | 'taste' | 'trails' | 'drag' | 'pin' | 'trails-hold';
 type CampfireState = {
   visible: boolean;
   fireOn: boolean;
@@ -16,12 +16,16 @@ type CampfireState = {
 };
 
 const LEARNED_PREFIX = 'stars-above-learned-';
+const LEGACY_EXPLORE_KEY = `${LEARNED_PREFIX}explore`;
 const HOLD_MORE_MS = 5_000;
 const MOBILE_PRIORITY: readonly HintKind[] = ['taste', 'fire', 'holdMore', 'trails', 'explore'];
 
 interface SkyHintsValue {
   visibleHints: readonly HintKind[];
   touch: boolean;
+  dragged: boolean;
+  polarisVisible: boolean;
+  nightSky: boolean;
   canStartTrails: boolean;
   dismissHint: (kind: HintKind) => void;
   trailStarted: (reduced: boolean) => void;
@@ -36,6 +40,9 @@ interface SkyHintsValue {
 const SkyHintsContext = createContext<SkyHintsValue>({
   visibleHints: [],
   touch: false,
+  dragged: false,
+  polarisVisible: false,
+  nightSky: false,
   canStartTrails: true,
   dismissHint: () => {},
   trailStarted: () => {},
@@ -90,7 +97,8 @@ export function SkyHintsProvider({
     fire: false,
     taste: false,
     trails: false,
-    explore: false,
+    drag: false,
+    pin: false,
     'trails-hold': false,
   });
   const [dismissed, setDismissed] = useState<Partial<Record<HintKind, boolean>>>({});
@@ -114,13 +122,18 @@ export function SkyHintsProvider({
       fire: false,
       taste: false,
       trails: false,
-      explore: false,
+      drag: false,
+      pin: false,
       'trails-hold': false,
     };
-    for (const kind of ['fire', 'taste', 'trails', 'explore', 'trails-hold'] as const) {
+    for (const kind of ['fire', 'taste', 'trails', 'drag', 'pin', 'trails-hold'] as const) {
       try { initial[kind] = window.localStorage.getItem(`${LEARNED_PREFIX}${kind}`) === '1'; }
       catch { /* Keep defaults when storage is unavailable. */ }
     }
+    try {
+      // Legacy storage recorded dragging under "explore"; preserve it as prior drag knowledge without hiding star-pinning guidance.
+      if (window.localStorage.getItem(LEGACY_EXPLORE_KEY) === '1') initial.drag = true;
+    } catch { /* Keep defaults when storage is unavailable. */ }
     setLearned(initial);
     setLoaded(true);
 
@@ -172,7 +185,7 @@ export function SkyHintsProvider({
   }, [holding, learn]);
 
   useEffect(() => {
-    if (dragging) learn('explore');
+    if (dragging) learn('drag');
   }, [dragging, learn]);
 
   useEffect(() => () => {
@@ -232,7 +245,7 @@ export function SkyHintsProvider({
   }, [learn]);
 
   const exploreCompleted = useCallback(() => {
-    learn('explore');
+    learn('pin');
   }, [learn]);
 
   const visibleHints = useMemo<readonly HintKind[]>(() => {
@@ -247,12 +260,13 @@ export function SkyHintsProvider({
     }
     if (holdMoreActive && nightSky && !reduced && !dismissed.holdMore && !campfire.trailsBlocked) {
       eligible.push('holdMore');
-    } else if (!learned.trails && !dismissed.trails && polarisVisible && !campfire.trailsBlocked &&
+    } else if (!learned.trails && !dismissed.trails && !campfire.trailsBlocked &&
       !(narrow && campfire.visible && campfire.fireOn && !learned.taste)) {
       eligible.push('trails');
     }
-    if ((learned.taste || learned.trails) && !learned.explore && !dismissed.explore &&
-      !(campfire.visible && campfire.fireOn) && !campfire.exploreBlocked) {
+    const exploreAllowedWhileBurning = !narrow || learned.drag;
+    if ((learned.taste || learned.trails || learned.drag) && !learned.pin && !dismissed.explore &&
+      (exploreAllowedWhileBurning || !(campfire.visible && campfire.fireOn)) && !campfire.exploreBlocked) {
       eligible.push('explore');
     }
     if (!narrow) return eligible;
@@ -273,7 +287,6 @@ export function SkyHintsProvider({
     campfire,
     holdMoreActive,
     nightSky,
-    polarisVisible,
     narrow,
     reduced,
   ]);
@@ -281,6 +294,9 @@ export function SkyHintsProvider({
   const value = useMemo(() => ({
     visibleHints,
     touch,
+    dragged: learned.drag,
+    polarisVisible,
+    nightSky,
     canStartTrails: ready && !dragging,
     dismissHint,
     trailStarted,
@@ -293,6 +309,9 @@ export function SkyHintsProvider({
   }), [
     visibleHints,
     touch,
+    learned.drag,
+    polarisVisible,
+    nightSky,
     ready,
     dragging,
     dismissHint,
@@ -371,6 +390,8 @@ export function SkyHint({
     );
   }
 
+  const accessibleNote = /[.!?]$/.test(textLabel) ? textLabel : `${textLabel}.`;
+
   return (
     <div
       ref={containerRef}
@@ -386,7 +407,7 @@ export function SkyHint({
       <button
         type="button"
         className="sky-discovery-hint-action sky-discovery-hint-note"
-        aria-label={`${textLabel}. Dismiss hint`}
+        aria-label={`${accessibleNote} Dismiss hint`}
         onClick={event => {
           event.stopPropagation();
           onDismiss?.(containerRef.current);

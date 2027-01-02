@@ -6,13 +6,26 @@ import { useShallow } from 'zustand/react/shallow';
 import MeteorBackground from '@/components/ui/MeteorBackground';
 import { selectSkyPollution, useSkyStore } from '@/lib/stores/skyStore';
 import { useLabelStore } from '@/lib/stores/labelStore';
+import { useAchievementStore } from '@/lib/stores/achievementStore';
+import {
+  CONSTELLATION_DISCOVERY_COUNT,
+  POLARIS_HIP,
+  POLARIS_HYG_ID,
+} from '@/lib/achievements/definitions';
+import {
+  advanceTrailDawnTracker,
+  countPinnedConstellations,
+  createTrailDawnTracker,
+  isSouthPoleTrailView,
+  type AchievementEvent,
+} from '@/lib/achievements/evaluate';
 import Campfire from './Campfire';
 import CampfireLog from './CampfireLog';
 import ConstellationPreview from './ConstellationPreview';
 import StarLabels from './StarLabels';
 import { useSkyDirection } from './SkyDirection';
 import { resolveTheme, useThemeStore } from '@/lib/stores/themeStore';
-import { computeSky, createSkyComputation, solarSkyState, type SkySnapshot } from '@/lib/sky/astro';
+import { computeSky, createSkyComputation, getGeometricSunAltitude, solarSkyState, type SkySnapshot } from '@/lib/sky/astro';
 import type { LightPollution } from '@/lib/sky/lightPollution';
 import { createCamera, projectSkyDirection, unprojectSkyPoint, type Camera, type SkyDirectionVector } from '@/lib/sky/projection';
 import { drawSky, projectSkyStars, trailHeadPoint, type RenderedStar } from '@/lib/sky/renderer';
@@ -28,7 +41,7 @@ import { SkyHintsProvider, useSkyHints } from './SkyHints';
 import { drawSkyGuides } from '@/lib/sky/guides';
 import { horizonScreenY, projectCampfire } from '@/lib/sky/ground';
 import { drawGround } from '@/lib/sky/ground-renderer';
-import { constellationHitTargets, readConstellationPreview } from '@/lib/sky/constellations';
+import { constellationForStarId, constellationHitTargets, readConstellationPreview } from '@/lib/sky/constellations';
 import {
   createLookUpCamera, directionName, dragSkyView, hitTestNamedStar, hitTestStar, interactiveStars,
   LOOK_UP_HIT_RADIUS, LOOK_UP_NAMED_SNAP_RADIUS, type InteractiveStar, type SkyView,
@@ -195,6 +208,50 @@ export default function LookUpSky() {
   const trailHeadSettleRafRef = useRef(0);
   const retainedTrailFrameRef = useRef<RetainedTrailFrame | null>(null);
   const trailContextRef = useRef({ observer, dateOverride });
+  const trailDiscoveryRef = useRef({
+    lastVirtualMs: null as number | null,
+    dawn: createTrailDawnTracker(),
+  });
+  const resetTrailDiscovery = useCallback(() => {
+    const tracker = trailDiscoveryRef.current;
+    tracker.lastVirtualMs = null;
+    tracker.dawn = createTrailDawnTracker();
+  }, []);
+  const discoverSky = useCallback((event: AchievementEvent) => {
+    const store = useAchievementStore.getState();
+    const ids = store.discover(event);
+    if (!ids.length) return;
+    store.enqueueNotices(ids.map(id => ({ key: id, type: 'achievement' as const, id })));
+  }, []);
+  const evaluateTrailRange = useCallback((
+    observerSpec: SkySnapshot['observer'],
+    rangeStartMs: number,
+    rangeEndMs: number,
+  ) => {
+    if (rangeEndMs <= rangeStartMs) return;
+    const store = useAchievementStore.getState();
+    store.hydrate();
+    if (store.record.unlocked['until-the-stars-fade']) return;
+    const sunAlt = (ms: number) => getGeometricSunAltitude(new Date(ms), observerSpec);
+    if (advanceTrailDawnTracker(trailDiscoveryRef.current.dawn, rangeStartMs, rangeEndMs, sunAlt)) {
+      discoverSky({ type: 'dawn', reachedDawn: true });
+    }
+  }, [discoverSky]);
+  const evaluateTrailProgress = useCallback((
+    base: SkySnapshot,
+    virtualNowMs: number,
+    virtualElapsedFromPress: number,
+  ) => {
+    const tracker = trailDiscoveryRef.current;
+    if (tracker.lastVirtualMs !== null && virtualNowMs > tracker.lastVirtualMs) {
+      evaluateTrailRange(base.observer, tracker.lastVirtualMs, virtualNowMs);
+    }
+    tracker.lastVirtualMs = virtualNowMs;
+
+    if (virtualElapsedFromPress >= 15 * 60 * 1000 && isSouthPoleTrailView(base.observer.latitude, baseCameraRef.current)) {
+      discoverSky({ type: 'polaris', found: true });
+    }
+  }, [discoverSky, evaluateTrailRange]);
   const redrawStarsRef = useRef<() => void>(() => {});
   const holdRef = useRef<{
     active: boolean;
@@ -442,8 +499,9 @@ export default function LookUpSky() {
     renderGuides(base, frame.camera, zenithAtOffset(base.observer.latitude, advanceMs), false, virtualNowMs);
     renderGround(frame.snapshot.twilight);
     setSnapshotDate(virtualNowMs, virtualNowMs - (dateOverride ?? Date.now()));
+    evaluateTrailProgress(base, virtualNowMs, virtualElapsedFromPress);
     return exposed;
-  }, [dateOverride, renderGuides, renderGround, setSnapshotDate]);
+  }, [dateOverride, evaluateTrailProgress, renderGuides, renderGround, setSnapshotDate]);
 
   const stopHold = useCallback(() => {
     const hold = holdRef.current;
@@ -506,10 +564,14 @@ export default function LookUpSky() {
     const virtualMs = virtualElapsedMs(performance.now() - hold.startTs);
     const timestamp = hold.wallPress + hold.offsetAtStart + virtualMs;
     const offsetMs = timestamp - (dateOverride ?? Date.now());
+    const base = snapshotRef.current;
+    if (base) {
+      evaluateTrailProgress(base, timestamp, virtualMs);
+    }
     stopHold();
     setSnapshotDate(timestamp, offsetMs);
     setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: offsetMs ? formatOffset(offsetMs) : null });
-  }, [dateOverride, setSnapshotDate, stopHold]);
+  }, [dateOverride, evaluateTrailProgress, setSnapshotDate, stopHold]);
 
   // Reduced motion: one static, pre-computed hour of trails; a fade is the only motion.
   const staticExposure = useCallback(() => {
@@ -525,19 +587,27 @@ export default function LookUpSky() {
     const buffer = trailBufferRef.current;
     clearTrails();
     setTrailsActive(true);
-    buffer.begin(base, base.date.getTime());
+    const startMs = base.date.getTime();
+    const endMs = startMs + totalMs;
+    buffer.begin(base, startMs);
     starHeadBlendRef.current = 1;
     for (let i = 1; i <= steps; i += 1) {
-      const timestamp = base.date.getTime() + totalMs * i / steps;
-      buffer.push(timestamp, solarSkyState(new Date(timestamp), base.observer).twilight);
+      const timestamp = startMs + totalMs * i / steps;
+      const solar = solarSkyState(new Date(timestamp), base.observer);
+      buffer.push(timestamp, solar.twilight);
+    }
+    evaluateTrailRange(base.observer, startMs, endMs);
+    trailDiscoveryRef.current.lastVirtualMs = endMs;
+    if (isSouthPoleTrailView(base.observer.latitude, baseCamera)) {
+      discoverSky({ type: 'polaris', found: true });
     }
     buffer.draw(trailCtx, { isDark: isDarkRef.current, camera: baseCamera });
-    const offsetMs = base.date.getTime() + totalMs - (dateOverride ?? Date.now());
+    const offsetMs = endMs - (dateOverride ?? Date.now());
     useSkyStore.getState().setTimeOffset(offsetMs);
     settleExposure([]);
     setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: formatOffset(offsetMs) });
     fadeTrails();
-  }, [clearTrails, dateOverride, fadeTrails, settleExposure]);
+  }, [clearTrails, dateOverride, discoverSky, evaluateTrailRange, fadeTrails, settleExposure]);
 
   const startHold = useCallback((): boolean => {
     const hold = holdRef.current;
@@ -576,6 +646,8 @@ export default function LookUpSky() {
     const headDirections = trailHeadDirectionsRef.current;
     hold.lastShown = -1;
     hold.lastShownTs = 0;
+    const startVirtualMs = hold.wallPress + hold.offsetAtStart;
+    trailDiscoveryRef.current.lastVirtualMs = startVirtualMs;
     clearTrails();
     setTrailsActive(true);
     trailBufferRef.current.begin(snapshotRef.current, hold.wallPress + hold.offsetAtStart);
@@ -618,12 +690,18 @@ export default function LookUpSky() {
   }, [clearPinned, clearTrails, dateOverride, drawExposureFrame, endHold, settleHold, staticExposure]);
 
   const returnNow = useCallback(() => {
+    resetTrailDiscovery();
     useSkyStore.getState().setTimeOffset(0);
     clearTrails();
     if (skyPreparationRef.current) renderRef.current();
     else computeRef.current();
     setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: null });
-  }, [clearTrails]);
+  }, [clearTrails, resetTrailDiscovery]);
+
+  const handleBackToLive = useCallback(() => {
+    resetTrailDiscovery();
+    backToLive();
+  }, [backToLive, resetTrailDiscovery]);
 
   useEffect(() => {
     const sky = skyRef.current;
@@ -633,6 +711,7 @@ export default function LookUpSky() {
 
     const previousContext = trailContextRef.current;
     if (previousContext.observer !== observer || previousContext.dateOverride !== dateOverride) {
+      resetTrailDiscovery();
       clearTrails();
       const offset = useSkyStore.getState().timeOffsetMs;
       setTimeTravel({ holding: false, coasting: false, speed: null, offsetLabel: offset ? formatOffset(offset) : null });
@@ -898,7 +977,7 @@ export default function LookUpSky() {
       recomputeSnapshotRef.current = () => {};
       prepareSkyRef.current = () => () => {};
     };
-  }, [observer, dateOverride, setSnapshotDate, reconcilePinned, clearTrails, endHold, stopHold, renderGuides, renderGround, renderRetainedTrails, refreshTrailAnchors, finishPan, fitViewport]);
+  }, [observer, dateOverride, setSnapshotDate, reconcilePinned, clearTrails, endHold, stopHold, renderGuides, renderGround, renderRetainedTrails, refreshTrailAnchors, finishPan, fitViewport, resetTrailDiscovery]);
 
   const captureLighting = useCallback(() => {
     const canvas = canvasRef.current;
@@ -1202,13 +1281,25 @@ export default function LookUpSky() {
     );
   };
   const toggleNamedStar = (id: number) => {
+    const wasPinned = useLabelStore.getState().pinnedIds.includes(id);
     hintActionsRef.current.exploreCompleted();
-    if (pinnedIds.includes(id)) {
+    if (wasPinned) {
       suppressedStarRef.current = id;
       setHoveredId(null);
       setHoveredPreviewId(null);
     }
     togglePinned(id);
+    if (!wasPinned) {
+      const matchedStar = starsRef.current.find(({ star }) => star.id === id)?.star;
+      if (id === POLARIS_HYG_ID || matchedStar?.hip === POLARIS_HIP) {
+        discoverSky({ type: 'polaris', found: true });
+      }
+      const nextPinnedIds = useLabelStore.getState().pinnedIds;
+      const constellationCount = countPinnedConstellations(nextPinnedIds, constellationForStarId);
+      if (constellationCount >= CONSTELLATION_DISCOVERY_COUNT) {
+        discoverSky({ type: 'constellations', constellationCount });
+      }
+    }
   };
   const activeStars = frame?.stars.filter(({ star }) => pinnedIds.includes(star.id)) ?? [];
   const hoverStar = frame?.stars.find(
@@ -1301,7 +1392,7 @@ export default function LookUpSky() {
         dragging={dragging}
         nightSky={!!frame && frame.snapshot.sunAltitude <= -12}
         polarisVisible={!!frame && frame.snapshot.sunAltitude <= -12 &&
-          frame.stars.some(({ star }) => star.hip === 11767)}
+          frame.stars.some(({ star }) => star.hip === POLARIS_HIP)}
         panelOpen={logOpen || detailsOpen}
       >
       <SkyHintActionsBridge actionsRef={hintActionsRef} />
@@ -1357,7 +1448,7 @@ export default function LookUpSky() {
         onHoldStart={startHold}
         onHoldEnd={endHold}
         onReturnNow={returnNow}
-        onBackToLive={backToLive}
+        onBackToLive={handleBackToLive}
       />
       <SkyViewControls dragging={dragging} />
       <div ref={sceneRef} className="look-up-scene absolute inset-0">

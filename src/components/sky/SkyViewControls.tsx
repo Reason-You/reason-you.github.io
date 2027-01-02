@@ -8,7 +8,7 @@ import { SkyHint, useSkyHints } from './SkyHints';
 
 export default function SkyViewControls({ dragging = false }: { dragging?: boolean }) {
   const { facing, view, isCustomView, cycleFacing, resetView } = useSkyDirection();
-  const { touch } = useSkyHints();
+  const { touch, dragged } = useSkyHints();
   const directionButtonRef = useRef<HTMLButtonElement>(null);
   const wasDragging = useRef(false);
   const [showAltitude, setShowAltitude] = useState(false);
@@ -53,7 +53,9 @@ export default function SkyViewControls({ dragging = false }: { dragging?: boole
           <span>{currentDirection}</span>
         </button>
       <SkyHint kind="explore" className="sky-discovery-hint--explore">
-        {touch ? 'Drag to explore. Tap a bright star.' : 'Drag to explore. Click a bright star.'}
+        {dragged
+          ? (touch ? 'Tap a bright star.' : 'Click a bright star.')
+          : (touch ? 'Drag to explore. Tap a bright star.' : 'Drag to explore. Click a bright star.')}
       </SkyHint>
     </div>
   );

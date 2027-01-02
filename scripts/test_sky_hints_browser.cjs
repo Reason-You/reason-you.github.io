@@ -14,13 +14,17 @@ async page => {
       timezoneId: 'Asia/Shanghai',
     });
     const theme = options.theme ?? 'dark';
-    await c.addInitScript(({ hidden, theme }) => {
+    await c.addInitScript(({ hidden, theme, storage }) => {
       localStorage.setItem('theme-storage', JSON.stringify({ state: { theme }, version: 0 }));
+      if (storage && !sessionStorage.getItem('__qaSeeded')) {
+        for (const [k, v] of Object.entries(storage)) localStorage.setItem(k, v);
+        sessionStorage.setItem('__qaSeeded', '1');
+      }
       if (hidden) {
         window.__qaHidden = true;
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__qaHidden });
       }
-    }, { hidden: !!options.hidden, theme });
+    }, { hidden: !!options.hidden, theme, storage: options.storage ?? null });
     const p = await c.newPage();
     p.on('pageerror', e => report.errors.push(e.message));
     const utc = options.utc ?? '2026-01-15T13:00:00Z';
@@ -132,6 +136,7 @@ async page => {
       await advance(p, 1400);
       const texts = await text(p);
       assert(!texts.includes(polarisPrompt), 'daytime suppresses Polaris star-trail prompt');
+      assert(texts.includes('Hold to watch time pass.'), 'daytime offers neutral time-pass star-trail prompt');
       assert(texts.includes('Click to roast'), 'daytime still offers campfire roast hint');
       const tonight = p.getByRole('button', { name: 'Tonight at 22:00', exact: true });
       assert(await tonight.isVisible(), 'Fudan daytime footer exposes Tonight at 22:00 directly');
@@ -1052,6 +1057,221 @@ async page => {
       releaseTile();
       await context.close();
     }
+  }
+
+  // 23. Drag-then-star-click guidance + legacy explore migration + sky achievements (Polaris, 3 constellations) with unlit campfire
+  {
+    const { c, p } = await open();
+    try {
+      await advance(p, 1200);
+      // Desktop trail button screen-reader label uses Click rather than Tap.
+      const trailAria = await p.locator('.sky-time-button').getAttribute('aria-label');
+      assert(trailAria && trailAria.includes('Click at night') && !trailAria.includes('Tap at night'),
+        `desktop Star trails aria-label uses Click: ${trailAria}`);
+      // Drag slightly; drag alone teaches dragging and shortens explore hint to "Click a bright star."
+      await p.mouse.move(640, 260);
+      await p.mouse.down();
+      await p.mouse.move(600, 260, { steps: 6 });
+      await p.mouse.up();
+      await advance(p, 250);
+      assert(await p.evaluate(() =>
+        localStorage.getItem('stars-above-learned-drag') === '1' &&
+        !localStorage.getItem('stars-above-learned-pin') &&
+        !localStorage.getItem('stars-above-learned-explore')),
+        'dragging marks drag learned without writing pin or legacy explore key');
+      assert((await text(p)).includes('Click a bright star.'), `after drag, explore hint shortens to star click: ${(await text(p)).join(' | ')}`);
+      const noteAria = await p.locator('.sky-discovery-hint[data-hint-kind="explore"] button').getAttribute('aria-label');
+      assert(noteAria === 'Click a bright star. Dismiss hint', `explore hint aria-label has single period: ${noteAria}`);
+
+      // Pin Polaris directly without lighting the campfire -> unlocks The Star That Stayed + toast + clears explore hint
+      const polarisBtn = p.getByRole('button', { name: /Polaris/ });
+      assert(await polarisBtn.count() === 1, 'Polaris focus button is available in northern night sky');
+      await polarisBtn.focus();
+      await p.keyboard.press('Enter');
+      await advance(p, 250);
+      assert(await p.evaluate(() =>
+        localStorage.getItem('stars-above-learned-pin') === '1' &&
+        !localStorage.getItem('stars-above-learned-explore')),
+        'pinning Polaris writes pin key without writing legacy explore key');
+      assert(!(await text(p)).includes('Click a bright star.'), 'explore hint clears once a star is pinned');
+      assert(await p.evaluate(() => Boolean(JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null')?.unlocked?.['the-star-that-stayed'])),
+        'pinning Polaris unlocks The Star That Stayed even with unlit campfire');
+      assert((await p.locator('.campfire-notification-name').innerText()).includes('The Star That Stayed'),
+        'The Star That Stayed displays a toast when campfire is unlit');
+
+      // Pin two more bright stars from different constellations -> unlocks Drawing in Starlight
+      const targets = await p.evaluate(() => {
+        const stars = window.__sky?.interactiveStars ?? [];
+        const picked = [];
+        for (const entry of stars) {
+          if (entry.star.hip === 11767) continue;
+          if (picked.length < 6) picked.push(entry.name.english);
+        }
+        return picked;
+      });
+      for (const starName of targets) {
+        const unlockedNow = await p.evaluate(() => Boolean(JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null')?.unlocked?.['drawing-in-starlight']));
+        if (unlockedNow) break;
+        const btn = p.getByRole('button', { name: new RegExp(starName) }).first();
+        if (await btn.count()) {
+          await btn.focus();
+          await p.keyboard.press('Enter');
+          await advance(p, 120);
+        }
+      }
+      assert(await p.evaluate(() => Boolean(JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null')?.unlocked?.['drawing-in-starlight'])),
+        'pinning three distinct constellations unlocks Drawing in Starlight');
+      report.checks.push({ case: 'drag-then-star-click hint + Polaris & 3-constellation sky achievements' });
+    } finally { await c.close(); }
+  }
+
+  // 23b. Minimal legacy-only storage (exclusively stars-above-learned-explore=1) preserves drag without hiding star-pinning hint
+  {
+    const { c, p } = await open({
+      storage: {
+        'stars-above-learned-explore': '1',
+      },
+    });
+    try {
+      await advance(p, 1200);
+      assert((await text(p)).includes('Click a bright star.'),
+        `legacy-only explore=1 still shows shortened star-pinning hint: ${(await text(p)).join(' | ')}`);
+      // Verify CampfireLog empty state, HINT caption, and 3px inset accent bar on locked selected row
+      await p.locator('.campfire-log-trigger').click();
+      await advance(p, 200);
+      const emptyCopy = await p.locator('.campfire-log-selection').innerText();
+      assert(emptyCopy.includes('choose a hidden discovery for a hint') && !emptyCopy.toLowerCase().includes('quiet'),
+        `CampfireLog empty state uses clean copy: ${emptyCopy}`);
+      const fourthLocked = p.locator('.campfire-discovery-locked').nth(3);
+      await fourthLocked.click();
+      await p.mouse.move(10, 10);
+      await p.waitForTimeout(260);
+      const hintCopy = await p.locator('.campfire-log-selection').innerText();
+      assert(hintCopy.includes('HINT') && hintCopy.includes('Polaris') && !hintCopy.includes('QUIET') && !hintCopy.includes('???'),
+        `CampfireLog locked selection shows crisp HINT without redundant ???: ${hintCopy}`);
+      const readAccentSelection = el => {
+        const s = getComputedStyle(el);
+        const probe = document.createElement('div');
+        probe.style.backgroundColor = 'color-mix(in srgb, #e4b976 12%, transparent)';
+        probe.style.boxShadow = 'inset 3px 0px 0px #e4b976';
+        document.body.appendChild(probe);
+        const expected = { bg: getComputedStyle(probe).backgroundColor, boxShadow: getComputedStyle(probe).boxShadow };
+        probe.remove();
+        return {
+          pressed: el.getAttribute('aria-pressed'),
+          boxShadow: s.boxShadow,
+          bg: s.backgroundColor,
+          expected,
+          matches: el.getAttribute('aria-pressed') === 'true' && s.boxShadow === expected.boxShadow && s.backgroundColor === expected.bg,
+        };
+      };
+      const lockedStyle = await fourthLocked.evaluate(readAccentSelection);
+      assert(lockedStyle.matches,
+        `selected locked CampfireLog row matches exact 3px inset accent bar and 12% accent tint: ${JSON.stringify(lockedStyle)}`);
+      await p.keyboard.press('Escape');
+      await advance(p, 200);
+      const polarisBtn = p.getByRole('button', { name: /Polaris/ });
+      await polarisBtn.focus();
+      await p.keyboard.press('Enter');
+      await advance(p, 250);
+      assert(await p.evaluate(() => localStorage.getItem('stars-above-learned-pin') === '1'), 'pinning stores pin key');
+      // Verify exact 3px inset accent bar and 12% accent tint on unlocked selected row as well (with pointer away)
+      await p.locator('.campfire-log-trigger').click();
+      await p.mouse.move(10, 10);
+      await p.waitForTimeout(260);
+      const unlockedRow = p.locator('.campfire-discovery').first();
+      const unlockedStyle = await unlockedRow.evaluate(readAccentSelection);
+      assert(unlockedStyle.matches,
+        `selected unlocked CampfireLog row matches exact 3px inset accent bar and 12% accent tint: ${JSON.stringify(unlockedStyle)}`);
+      await p.keyboard.press('Escape');
+      await advance(p, 200);
+      await p.reload();
+      await p.waitForSelector('.look-up-sky');
+      await advance(p, 1200);
+      assert(!(await text(p)).includes('Click a bright star.'), 'reloading after pinning suppresses star-pinning hint');
+      report.checks.push({ case: 'legacy learned-explore=1 preserves star-pinning guidance until pinned' });
+    } finally { await c.close(); }
+  }
+
+  // 24. Reduced-motion dawn crossing (Enter, Space, click), winter grazing dawn, 6-hour polar fallback, and mobile touch labels
+  for (const inputKind of ['Enter', 'Space', 'click']) {
+    // 21:45 UTC = 05:45 CST in Shanghai (pre-dawn, geometric sunAltitude < -6°; +1h static trail crosses civil dawn at ~06:27 CST)
+    const { c, p } = await open({ utc: '2026-01-15T21:45:00Z', reduced: true });
+    try {
+      await advance(p, 1200);
+      const btn = p.locator('.sky-time-button');
+      if (inputKind === 'click') await btn.click();
+      else await btn.press(inputKind);
+      await advance(p, 300);
+      assert(await p.evaluate(() => Boolean(JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null')?.unlocked?.['until-the-stars-fade'])),
+        `reduced-motion ${inputKind} crossing civil dawn unlocks Until the Stars Fade`);
+      report.checks.push({ case: `reduced-motion dawn crossing via ${inputKind} unlocks Until the Stars Fade` });
+    } finally { await c.close(); }
+  }
+  {
+    // Real winter grazing noon peak at 72.560472N, 0E on Dec 21, 2026 in reduced motion (1-hour exposure).
+    const { c, p } = await open({
+      path: '/stars-above/?skydebug=1&lat=72.560472&lon=0&skyUtc=2026-12-21T11%3A27%3A33Z',
+      utc: '2026-12-21T11:27:33Z',
+      reduced: true,
+      skipSkyWait: true,
+    });
+    try {
+      await p.waitForSelector('.sky-time-button');
+      await advance(p, 1200);
+      await p.locator('.sky-time-button').click();
+      await advance(p, 300);
+      assert(await p.evaluate(() => Boolean(JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null')?.unlocked?.['until-the-stars-fade'])),
+        'reduced-motion 1h exposure detects winter grazing noon dawn peak');
+      report.checks.push({ case: 'reduced-motion detects winter grazing noon peak' });
+    } finally { await c.close(); }
+  }
+  {
+    // True mid-winter polar night at 80N, 0E on Dec 21, 2026: 5 clicks stay locked, 6th click unlocks via 6-hour fallback.
+    const { c, p } = await open({
+      path: '/stars-above/?skydebug=1&lat=80&lon=0&skyUtc=2026-12-21T12%3A00%3A00Z',
+      utc: '2026-12-21T12:00:00Z',
+      reduced: true,
+      skipSkyWait: true,
+    });
+    try {
+      await p.waitForSelector('.sky-time-button');
+      await advance(p, 1200);
+      const btn = p.locator('.sky-time-button');
+      for (let i = 0; i < 5; i += 1) {
+        await btn.click();
+        await advance(p, 150);
+      }
+      assert(await p.evaluate(() => !JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null')?.unlocked?.['until-the-stars-fade']),
+        '5 hours in polar night does not yet trigger 6-hour fallback');
+      await btn.click();
+      await advance(p, 250);
+      assert(await p.evaluate(() => Boolean(JSON.parse(localStorage.getItem('stars-above-achievements-v1') || 'null')?.unlocked?.['until-the-stars-fade'])),
+        '6th hour in polar night unlocks Until the Stars Fade via fallback');
+      report.checks.push({ case: 'polar night 6-hour reduced-motion fallback unlocks on 6th hour' });
+    } finally { await c.close(); }
+  }
+  {
+    const { c, p } = await open({ mobile: true, width: 390 });
+    try {
+      await advance(p, 1400);
+      const mobileTrailAria = await p.locator('.sky-time-button').getAttribute('aria-label');
+      assert(mobileTrailAria && mobileTrailAria.includes('Tap at night'),
+        `mobile Star trails aria-label uses Tap: ${mobileTrailAria}`);
+      // Drag far left so campfire exits view on mobile -> Tap a bright star. surfaces cleanly
+      await p.mouse.move(320, 260);
+      await p.mouse.down();
+      await p.mouse.move(40, 260, { steps: 10 });
+      await p.mouse.up();
+      await advance(p, 300);
+      await p.evaluate(() => {
+        localStorage.setItem('stars-above-learned-trails', '1');
+      });
+      await p.locator('.sky-discovery-hint[data-hint-kind="trails"] button').click().catch(() => {});
+      await advance(p, 250);
+      assert((await text(p)).includes('Tap a bright star.'), `mobile after dragging away from campfire shows Tap a bright star.: ${(await text(p)).join(' | ')}`);
+      report.checks.push({ case: 'mobile drag-away surfaces Tap a bright star.' });
+    } finally { await c.close(); }
   }
 
   return report;

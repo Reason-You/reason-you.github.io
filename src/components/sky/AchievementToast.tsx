@@ -2,13 +2,11 @@
 
 import { useEffect, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ACHIEVEMENTS, type AchievementId } from '@/lib/achievements/definitions';
+import { ACHIEVEMENTS } from '@/lib/achievements/definitions';
+import type { AchievementNotice } from '@/lib/stores/achievementStore';
 import AchievementIcon from './AchievementIcon';
 
-export type CampfireMessage = { key: string } & (
-  | { type: 'achievement'; id: AchievementId }
-  | { type: 'burnt' }
-);
+export type CampfireMessage = AchievementNotice;
 
 export default function AchievementToast({ message, quiet, onDismiss, style, align = 'center' }: {
   message?: CampfireMessage;

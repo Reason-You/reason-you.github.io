@@ -45,7 +45,7 @@ export default function TrailControls({
   onReturnNow,
   onBackToLive,
 }: TrailControlsProps) {
-  const { touch, canStartTrails, trailStarted } = useSkyHints();
+  const { touch, polarisVisible, canStartTrails, trailStarted } = useSkyHints();
   const suppressGestureRef = useRef<'pointer' | 'Enter' | ' ' | null>(null);
   const resetLabel = preview ? 'Reset preview' : 'Back to now';
   const active = holding || coasting;
@@ -70,7 +70,7 @@ export default function TrailControls({
         className={`sky-tool-button sky-time-button${holding ? ' is-holding' : ''}${coasting ? ' is-coasting' : ''}`}
         style={active ? ({ '--trail-progress': `${speedProgress(speed)}` } as CSSProperties) : undefined}
         aria-pressed={reduced ? undefined : holding}
-        aria-label={reduced ? undefined : 'Star trails. Tap at night for a short exposure, or hold to fast-forward the sky.'}
+        aria-label={reduced ? undefined : `Star trails. ${touch ? 'Tap' : 'Click'} at night for a short exposure, or hold to fast-forward the sky.`}
         onClick={event => {
           if (suppressGestureRef.current !== null) {
             suppressGestureRef.current = null;
@@ -151,7 +151,11 @@ export default function TrailControls({
         {!reduced && active && <span className="sky-time-charge" aria-hidden="true" />}
       </button>
       <SkyHint kind="trails" className="sky-discovery-hint--trails">
-        {reduced ? `${touch ? 'Tap' : 'Click'} for trails` : 'Which star barely moves?'}
+        {reduced
+          ? `${touch ? 'Tap' : 'Click'} for trails`
+          : polarisVisible
+            ? 'Which star barely moves?'
+            : 'Hold to watch time pass.'}
       </SkyHint>
       <SkyHint kind="holdMore" className="sky-discovery-hint--trails">
         Hold to keep going

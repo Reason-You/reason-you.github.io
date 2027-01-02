@@ -69,7 +69,7 @@
 
 ## Skills
 
-- **English:** CET-6: 584 (Reading: 243/249)
+- **Languages:** Chinese (Native); English (CET-6: 584, Reading: 243/249); German (Beginner, currently studying)
 - **LLM Technologies:** Transformers, LangChain, LLM deployment and optimization
 - **Programming:** Python, C++, LLM API integration and optimization
 - **Data & Vision:** NumPy, Pandas, OpenCV

@@ -10,8 +10,8 @@ import type { Camera } from '@/lib/sky/projection';
 import { projectCampfire } from '@/lib/sky/ground';
 import { clearCampfireArrival, hasCampfireArrival } from '@/lib/sky/entry-intent';
 import MarshmallowMeteor from './MarshmallowMeteor';
-import { useAchievementStore } from '@/lib/stores/achievementStore';
-import AchievementToast, { type CampfireMessage } from './AchievementToast';
+import { selectActiveAchievementNotice, useAchievementStore } from '@/lib/stores/achievementStore';
+import AchievementToast from './AchievementToast';
 import { SkyHint, useSkyHints } from './SkyHints';
 import './campfire.css';
 
@@ -56,10 +56,10 @@ export default function Campfire({ camera, dragging, skyRef }: {
   frameRef.current = { camera, dragging, visible };
   const biteCameraRef = useRef<Camera | null>(null);
   const [pageVisible, setPageVisible] = useState(true);
-  const [messages, setMessages] = useState<CampfireMessage[]>([]);
+  const notices = useAchievementStore(state => state.notices);
+  const dismissNotice = useAchievementStore(state => state.dismissNotice);
   const lastCompletion = useRef(completion);
   const hintedRound = useRef(-1);
-  const dismissMessage = useCallback((key: string) => setMessages(current => current.filter(message => message.key !== key)), []);
   const [embers, setEmbers] = useState<Ember[]>([]);
   const emberId = useRef(0);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -183,6 +183,7 @@ export default function Campfire({ camera, dragging, skyRef }: {
 
   useEffect(() => () => {
     clearCampfireArrival();
+    useAchievementStore.getState().clearNotices();
   }, []);
 
   useEffect(() => {
@@ -214,10 +215,11 @@ export default function Campfire({ camera, dragging, skyRef }: {
 
   useEffect(() => {
     if (!directions.length) return;
-    const ids = useAchievementStore.getState().discover({ type: 'look', directions });
+    const store = useAchievementStore.getState();
+    const ids = store.discover({ type: 'look', directions });
     if (!ids.length) return;
     const discoveries = ids.map(id => ({ key: id, type: 'achievement' as const, id }));
-    setMessages(current => sessionRef.current.eaten === 40 ? [...discoveries, ...current] : [...current, ...discoveries]);
+    store.enqueueNotices(discoveries, sessionRef.current.eaten === 40);
   }, [directions]);
 
   useEffect(() => {
@@ -231,7 +233,15 @@ export default function Campfire({ camera, dragging, skyRef }: {
     } else if (phase === 'entering') {
       at(() => {
         const current = sessionRef.current;
-        dispatch({ type: 'roast', roll: canHaveSpecialOutcome(current.eaten + 1) ? Math.random() : 0 });
+        const store = useAchievementStore.getState();
+        store.hydrate();
+        const wishUnlocked = Boolean(store.record.unlocked['make-a-wish-at-the-marshmallowids']);
+        dispatch({
+          type: 'roast',
+          roll: canHaveSpecialOutcome(current.eaten + 1) ? Math.random() : 0,
+          pityRoll: Math.random(),
+          wishUnlocked,
+        });
       }, sessionRef.current.timings.enter);
     } else if (phase === 'roasting') {
       at(() => dispatch({ type: 'ready' }), sessionRef.current.timings.roast);
@@ -255,20 +265,21 @@ export default function Campfire({ camera, dragging, skyRef }: {
     if (flight) {
       starlightReleasedRef.current = true;
       setFlights(current => [...current, flight]);
-    } else if (isStarlit(completion.outcome) && !starlightReleasedRef.current) {
-      dispatch({ type: 'starlight-missed' });
+    } else if (isStarlit(completion.outcome)) {
+      if (!starlightReleasedRef.current) dispatch({ type: 'starlight-missed' });
+      if (completion.outcome === 'fireball') dispatch({ type: 'fireball-missed' });
     }
-    const ids = useAchievementStore.getState().discover({ ...completion, meteorReleased: flight !== null });
-    setMessages(current => [
-      ...(completion.eaten === 40 ? current.filter(message => message.type === 'achievement') : current),
-      ...ids.map(id => ({ key: id, type: 'achievement' as const, id })),
-    ]);
+    const store = useAchievementStore.getState();
+    const ids = store.discover({ ...completion, meteorReleased: flight !== null });
+    if (completion.eaten === 40) store.clearNonAchievementNotices();
+    store.enqueueNotices(ids.map(id => ({ key: id, type: 'achievement' as const, id })));
   }, [completion, round, skyRef, tasteCompleted]);
 
   useEffect(() => {
     if (phase !== 'ready' || !burnt || hintedRound.current === round) return;
     hintedRound.current = round;
-    setMessages(current => [...current, { key: `burnt-${round}`, type: 'burnt' }]);
+    if (sessionRef.current.eaten === 40) return;
+    useAchievementStore.getState().enqueueNotices([{ key: `burnt-${round}`, type: 'burnt' }]);
   }, [phase, burnt, round]);
 
   useEffect(() => {
@@ -289,7 +300,7 @@ export default function Campfire({ camera, dragging, skyRef }: {
     setAutoIgniting(false);
     if (sessionRef.current.fireOn === lit) return;
     fireClicked(lit);
-    setMessages(current => current.filter(message => message.type === 'achievement'));
+    useAchievementStore.getState().clearNonAchievementNotices();
     dispatch({ type: 'toggle' });
   };
 
@@ -370,13 +381,15 @@ export default function Campfire({ camera, dragging, skyRef }: {
     return { style: { bottom: Math.min(desired, maxInSky) } };
   })();
 
+  const { notice: activeNotice, quiet: quietToast } = selectActiveAchievementNotice(notices, eaten);
+
   return (
     <>
-      <AchievementToast message={messages[0]}
+      <AchievementToast message={activeNotice}
         style={toastLayout.style}
         align={toastLayout.align}
-        quiet={eaten === 40 && !(messages[0]?.type === 'achievement' && messages[0].id === 'four-skies-one-campfire')}
-        onDismiss={dismissMessage} />
+        quiet={quietToast}
+        onDismiss={dismissNotice} />
       {flights.map(flight => <MarshmallowMeteor key={flight.id} flight={flight} onFinish={finishFlight} />)}
       {visible && !dragging && placement && <>
         <SkyHint kind="fire" className="campfire-discovery-hint"

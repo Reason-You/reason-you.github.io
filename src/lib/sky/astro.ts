@@ -71,6 +71,15 @@ export function getBodyAltitude(
   return Horizon(date, location, equator.ra, equator.dec, 'normal').altitude;
 }
 
+/** Geometric solar altitude (no atmospheric refraction), matching the USNO civil twilight definition (-6 deg). */
+export function getGeometricSunAltitude(
+  date: Date, observer: Pick<ObserverSpec, 'latitude' | 'longitude'>,
+): number {
+  const location = new Observer(observer.latitude, observer.longitude, 10);
+  const equator = Equator(Body.Sun, date, location, true, true);
+  return Horizon(date, location, equator.ra, equator.dec).altitude;
+}
+
 /** Convert HYG's J2000 coordinates to the true equator and equinox of date. */
 function equatorOfDate(ra: number, dec: number, rotation: RotationMatrix): { ra: number; dec: number } {
   const decRad = dec * DEG;
